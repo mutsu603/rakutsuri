@@ -118,6 +118,16 @@ function portPage() {
   <div data-k="sub">${field('表の最初の日の年月（表題と違う場合だけ）', 'start', 'type="month"')}${field('潮位表のテキストファイル', 'table', 'type="file" accept=".txt,text/plain" style="display:block"')}</div>
   <div data-k="sub full"><label>表の貼り付け<textarea name="text" rows="6"></textarea></label></div>
   <button id="addport">追加する</button></div>`;
+  const names = q("select distinct tyoka_location n from tyoka where ifnull(tyoka_location,'')<>'' order by 1").map(r => r.n);
+  $('.form').insertAdjacentHTML('beforeend', '<hr><b>釣り場ごとの潮位</b>' + names.map((n, i) => {
+    const set = q('select port from places where name=?', [n])[0]?.port;
+    return `<label>${esc(n)}<select data-place="${i}"><option value="">記録されたまま</option>${list.map(p => `<option ${p.jp === set ? 'selected' : ''}>${esc(p.jp)}</option>`).join('')}</select></label>`;
+  }).join(''));
+  main.querySelectorAll('[data-place]').forEach(s => s.onchange = async () => {
+    const n = names[s.dataset.place], pos = q('select pos from places where name=?', [n])[0]?.pos || '';
+    db.run('insert or replace into places values(?,?,?)', [n, pos, s.value]);
+    await persist();
+  });
   const kind = $('#kind');
   (kind.onchange = () => main.querySelectorAll('[data-k]').forEach(e => e.hidden = !e.dataset.k.includes(kind.value)))();
   $('#addport').onclick = async () => {

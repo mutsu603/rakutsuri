@@ -34,16 +34,32 @@ function chart(tide, times, big) {
   return `<svg viewBox="0 -10 240 ${big ? 142 : 125}" role="img" aria-label="潮位グラフ">${s}</svg>`;
 }
 
+// 釣り場に設定した港があれば、その港で計算した潮位を使う
+let tideCache = {};
+function tideOf(r) {
+  const set = q('select port from places where name=?', [r.tyoka_location])[0]?.port;
+  const all = set && set !== r.tide_location ? ports() : null;
+  const port = all?.find(p => p.jp === set);
+  if (!port) return {tide: r.tide_value, name: r.tide_location};
+  const k = r.tyoka_date + set;
+  tideCache[k] ||= Array.from({length: 24}, (_, h) => String(Math.max(-99, Math.round(TideLib.calcFor(port, all).height(Date.parse(`${ymd(r.tyoka_date).replace(/\//g, '-')}T00:00:00+09:00`) + h * 3600000)))).padStart(3)).join('');
+  return {tide: tideCache[k], name: set};
+}
+const range = a => { const n = a.map(parseFloat).filter(Number.isFinite); if (!n.length) return ''; const lo = Math.min(...n).toFixed(1), hi = Math.max(...n).toFixed(1); return lo === hi ? lo : `${lo}～${hi}`; };
+
 function list() {
   const days = q('select distinct tyoka_date d from tyoka order by d desc');
-  main.innerHTML = '<nav><a class="btn" href="#add">＋ 新規登録</a> <a class="btn" href="#ports">基準港</a> <button id="save">書き出し</button></nav>' + days.slice(0, shown).map(({d}) => {
-    const rows = q('select tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
+  main.innerHTML = '<nav><a class="btn" href="#add">＋ 新規登録</a> <a class="btn" href="#ports">基準港・釣り場</a> <button id="save">書き出し</button></nav>' + days.slice(0, shown).map(({d}) => {
+    const rows = q('select tyoka_date,tide_location,kion,husoku,kazamuki,tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
     const w = q('select * from dairy where tyoka_date=?', [d])[0] || {};
     const places = {};
+    const temp = range(rows.map(r => r.kion)) || range([w.kion_min, w.kion_max]);
+    const wind = range(rows.map(r => r.husoku)) || range([w.husoku]);
+    const dirs = [...new Set(rows.map(r => (r.kazamuki || '').replace(/\s*[)\]]$/, '')).filter(Boolean))].join('・') || w.kazamuki;
     rows.forEach(r => { const p = places[r.tyoka_location || '場所未設定'] ||= {}; const f = r.gyosyu || '魚種未設定'; p[f] = (p[f] || 0) + (r.fish_count || 0); });
     return `<a class="day" href="#${d}"><div class="head"><div class="date">${ymd(d)}</div>
-      <div ${w.kion_min ? '' : 'hidden'}><div class="t">気温 ${esc(w.kion_min)}～${esc(w.kion_max)}℃</div><div class="w">風 ${esc(w.kazamuki)} ${esc(w.husoku)}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div></div>
-      <div><div class="r">${esc(rows[0].tide_kbn)}${old(rows[0].yobi5)}</div>${chart(rows[0].tide_value, rows.map(r => r.tyoka_tm))}</div></div>
+      <div ${temp ? '' : 'hidden'}><div class="t">気温 ${temp}℃</div><div class="w">風 ${esc(dirs)} ${wind}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div></div>
+      <div><div class="r">${esc(rows[0].tide_kbn)}${old(rows[0].yobi5)}</div>${chart(tideOf(rows[0]).tide, rows.map(r => r.tyoka_tm))}</div></div>
       ${Object.entries(places).map(([p, f]) => `<div class="sum">${esc(p)}：${Object.entries(f).map(([n, c]) => `${esc(n)} ${c}`).join('、')}</div>`).join('')}
       <div class="pics">${rows.map(r => img(r.pic_image_sub)).join('')}${q('select thumb from photos where tyoka_date=?', [d]).map(x => img(x.thumb)).join('')}</div></a>`;
   }).join('') + (days.length > shown ? '<button class="more" id="more">前を読み込む</button>' : '');
@@ -55,16 +71,16 @@ function list() {
 function detail(d) {
   const rows = q('select * from tyoka where tyoka_date=? order by tyoka_tm, seq_no', [d]);
   if (!rows.length) return say('この日の記録はありません。');
-  const places = [...new Set(rows.map(r => r.tide_location))];
+  const places = [...new Set(rows.map(r => r.tyoka_location))];
   const blocks = new Map();
   for (const r of rows) {
     const k = r.yobi19 || JSON.stringify([r.tyoka_tm, r.tyoka_location, r.tide_location, r.gyosyu, r.lure, r.shikake, r.esa, r.yobi7, r.yobi8, r.yobi9, r.memo]);
     blocks.has(k) ? blocks.get(k).push(r) : blocks.set(k, [r]);
   }
-  main.innerHTML = places.map(p => { const a = rows.filter(r => r.tide_location === p); return `<div class="big">潮位：${esc(p)}　${esc(a[0].tide_kbn)}${old(a[0].yobi5)}${chart(a[0].tide_value, a.map(r => r.tyoka_tm), true)}</div>`; }).join('') +
+  main.innerHTML = places.map(p => { const a = rows.filter(r => r.tyoka_location === p), t = tideOf(a[0]); return `<div class="big"><b>${esc(p || '場所未設定')}の潮位</b>　${esc(a[0].tide_kbn)}${old(a[0].yobi5)}<br><small>計算の元：${esc(t.name)}</small>${chart(t.tide, a.map(r => r.tyoka_tm), true)}</div>`; }).join('') +
     q('select place,image from photos where tyoka_date=?', [d]).map(x => `<section class="card"><b>${esc(x.place)}</b>${img(x.image)}</section>`).join('') +
     [...blocks.values()].map(a => { const r = a[0]; return `<section class="card"><div class="head"><div><div class="date">${hm(r.tyoka_tm)}</div><div class="r">${esc(r.tyoka_location)}</div></div>
-      <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${esc(r.yobi4)}cm${r.yobi18 ? '　海水温 ' + esc(r.yobi18) + '℃' : ''}</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
+      <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${parseInt(tideOf(r).tide.substr(+r.tyoka_tm.slice(0,2) * 3, 3), 10)}cm${r.yobi18 ? '　海水温 ' + esc(r.yobi18) + '℃' : ''}</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
       ${a.flatMap(x => [x.pic_image, x.blob1, x.blob2, x.blob3]).map(img).join('')}
       <dl>${[['魚種',r.gyosyu],['サイズ・数',a.map(x => `${x.fish_size ? x.fish_size + 'cm' : 'サイズ未入力'} × ${x.fish_count}`).join('、')],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
         .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>${r.yobi20 === 'new' ? `<button data-del="${a.map(x => x.seq_no)}">この記録を削除</button>` : ''}</section>`; }).join('') +
@@ -73,6 +89,7 @@ function detail(d) {
 }
 
 function render() {
+  tideCache = {};
   if (!db) return say('右上の「バックアップを読み込む」から、<br>.bak ファイルを選んでください。');
   urls.forEach(URL.revokeObjectURL); urls = [];
   const d = location.hash.slice(1);
