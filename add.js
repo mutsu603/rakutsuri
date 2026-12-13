@@ -7,7 +7,7 @@ const putPort = p => db.run('insert or replace into ports values(?,?)', [p.jp, J
 const latlon = s => { const a = s.split(/[,、\s]+/).map(Number); return a.length === 2 && a[0] > 20 && a[0] < 46 && a[1] > 120 && a[1] < 155 ? a : null; };
 const nearest = (lat, lon) => ports().map(p => [Math.hypot(p.lat - lat, (p.lon - lon) * Math.cos(lat * Math.PI / 180)), p.jp]).sort((a, b) => a[0] - b[0])[0]?.[1];
 function setup() {
-  db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key)');
+  db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key); create table if not exists model(json text)');
   if (!q('select k from meta').length) { PORTS0.forEach(putPort); db.run("insert into meta values('ports')"); }
 }
 const persist = () => store('readwrite', s => s.put(new Blob([db.export()]), 'backup'));
@@ -32,16 +32,71 @@ async function prepare(blob, flip) {
   return {bytes, url: URL.createObjectURL(new Blob([bytes], {type: 'image/jpeg'}))};
 }
 
+let editing = null;
+const PHOTO_COLS = ['pic_image', 'blob1', 'blob2', 'blob3'];
+function editForm(ids) {
+  const rows = ids.map(id => q('select * from tyoka where seq_no=?', [id])[0]).filter(Boolean);
+  if (!rows.length) return say('この記録はありません。');
+  addForm();
+  const r = rows[0], d = r.tyoka_date;
+  const date = `${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6)}`, time = `${r.tyoka_tm.slice(0,2)}:${r.tyoka_tm.slice(2)}`;
+  const set = (n, v, el = main) => $(`[name=${n}]`, el).value = v ?? '';
+  set('date', date); set('place', r.tyoka_location); set('pos', q('select pos from places where name=?', [r.tyoka_location])[0]?.pos);
+  const port = $('[name=port]');
+  if (![...port.options].some(o => o.value === r.tide_location)) port.add(new Option(r.tide_location));
+  port.value = r.tide_location === '推計' ? '@' : r.tide_location;
+  const b = $('.fish');
+  for (const [n, k] of [['gyosyu','gyosyu'],['lure','lure'],['shikake','shikake'],['esa','esa'],['y7','yobi7'],['y8','yobi8'],['y9','yobi9']]) set(n, r[k], b);
+  set('time', time, b); set('memo', rows.map(x => x.memo).find(Boolean), b);
+  $('.sizes', b).innerHTML = rows.map(sizeRow).join('');
+  b.querySelectorAll('.size').forEach((s, i) => { set('size', rows[i].fish_size, s); set('count', rows[i].fish_count, s); });
+  $('[data-add=fish]').hidden = true; $('#reg').textContent = '変更を保存する';
+  const old = q('select id, image from photos where tyoka_date=? and place=?', [d, r.tyoka_location]).map(x => ({id: x.id, image: x.image}));
+  rows.forEach(x => PHOTO_COLS.forEach(col => { if (x[col]?.length) old.push({seq: x.seq_no, col, image: x[col]}); }));
+  editing = {rows, old, date: d, hour: r.tyoka_tm.slice(0, 2)};
+  $('#thumbs').insertAdjacentHTML('beforebegin', `<div class="thumbs">${old.map((p, i) => `<div>${img(p.image)}<button type="button" data-old="${i}">削除する</button></div>`).join('')}</div>`);
+}
+
+// 編集内容を反映する。戻り値は、気象の取り直しが必要かどうか
+function saveEdit(row, sizes, d, place, portChanged) {
+  const {rows, old} = editing;
+  const moved = d !== editing.date || place !== rows[0].tyoka_location || row.tyoka_tm.slice(0, 2) !== editing.hour;
+  if (moved) Object.assign(row, {yobi20: 'new', kion: '', husoku: '', kazamuki: '', kaimen_kiatsu: '', yobi1: '', yobi18: ''});
+  const update = (id, o) => db.run(`update tyoka set ${Object.keys(o).map(k => k + '=?')} where seq_no=?`, [...Object.values(o), id]);
+  for (const p of old.filter(p => p.drop)) {
+    if (p.id) db.run('delete from photos where id=?', [p.id]);
+    else update(p.seq, p.col === 'pic_image' ? {pic_image: null, pic_image_sub: null} : {[p.col]: null});
+  }
+  sizes.forEach((s, j) => {
+    let id = rows[j]?.seq_no;
+    if (!id) {
+      const copy = {...rows[0]};
+      for (const k of Object.keys(copy)) if (k === 'seq_no' || /^(pic_|chart_|blob)/.test(k)) delete copy[k];
+      db.run(`insert into tyoka(${Object.keys(copy)}) values(${Object.keys(copy).map(() => '?')})`, Object.values(copy));
+      id = q('select last_insert_rowid() id')[0].id;
+    }
+    update(id, {...row, ...s, memo: j ? '' : row.memo});
+  });
+  for (const x of rows.slice(sizes.length)) {
+    // サイズの行を減らしても、写真は残す
+    old.filter(p => p.seq === x.seq_no && !p.drop).forEach(p => db.run('insert into photos(tyoka_date,place,image,thumb) values(?,?,?,?)', [d, place, p.image, p.col === 'pic_image' && x.pic_image_sub || p.image]));
+    db.run('delete from tyoka where seq_no=?', [x.seq_no]);
+  }
+  const from = [editing.date, rows[0].tyoka_location];
+  if (!q('select seq_no from tyoka where tyoka_date=? and tyoka_location=?', from).length) db.run('update photos set tyoka_date=?, place=? where tyoka_date=? and place=?', [d, place, ...from]);
+  return moved;
+}
+
 function addForm() {
   main.innerHTML = `<div class="form">${field('日付', 'date', `type="date" value="${new Date().toLocaleDateString('sv')}"`)}
   ${field('場所', 'place', 'list="l-p"')}${field('座標（緯度, 経度）', 'pos', 'placeholder="33.388, 132.079"')}<button type="button" id="gps">現在地を使う</button>
-  <label>潮位の基準港<select name="port">${ports().map(p => `<option>${esc(p.jp)}</option>`).join('')}</select></label>
+  <label>潮位の基準港<select name="port">${getModel() ? '<option value="@">この釣り場の推計（モデル）</option>' : ''}${ports().map(p => `<option>${esc(p.jp)}</option>`).join('')}</select></label>
   ${field('写真（1枚ずつ追加もできます）', 'photo', 'type="file" accept="image/*" multiple style="display:block"')}<div class="thumbs" id="thumbs"></div>
   <div id="fishes">${fish()}</div><button type="button" data-add="fish">＋ 魚種</button>
   <p>天気・気温・風・海水温は、登録時に自動で取得します。</p><button id="reg">登録する</button></div>` +
   [['p','tyoka_location'],['g','gyosyu'],['l','lure'],['s','shikake'],['e','esa'],['7','yobi7'],['8','yobi8'],['9','yobi9']].map(([i, c]) => datalist('l-' + i, c)).join('');
   const port = $('[name=port]'), pos = $('[name=pos]');
-  const near = () => { const a = latlon(pos.value); if (a) port.value = nearest(...a); };
+  const near = () => { const a = latlon(pos.value); if (a) port.value = modelPort(a) ? '@' : nearest(...a); };
   pos.onchange = near;
   $('[name=place]').onchange = () => {
     const name = val('place'), p = q('select * from places where name=?', [name])[0];
@@ -50,7 +105,7 @@ function addForm() {
     if (last) port.value = last; else near();
   };
   $('#gps').onclick = () => navigator.geolocation.getCurrentPosition(g => { pos.value = `${g.coords.latitude.toFixed(5)}, ${g.coords.longitude.toFixed(5)}`; near(); }, () => alert('現在地を取得できませんでした。位置情報の許可を確認してください。'));
-  picked = [];
+  picked = []; editing = null;
   $('[name=photo]').onchange = async e => {
     const files = [...e.target.files]; e.target.value = ''; $('#reg').disabled = true;
     try { for (const file of files) { picked.push(await prepare(file)); showPicked(); } }
@@ -76,35 +131,49 @@ function lunar(date) {
   return String(date.getFullYear()) + n('month') + n('day');
 }
 async function register() {
-  const date = val('date'), place = val('place'), port = ports().find(p => p.jp === val('port'));
+  const date = val('date'), place = val('place'), port = val('port') === '@' ? modelPort(latlon(val('pos'))) : ports().find(p => p.jp === val('port'));
+  const first = editing?.rows[0];
+  const keepTide = first && date.replace(/-/g, '') === editing.date && val('port') === first.tide_location;
   const blocks = [...main.querySelectorAll('.fish')];
-  if (!date || !place || !port || blocks.some(b => !val('time', b))) return alert('日付、場所、基準港、時刻を入力してください。');
+  if (val('port') === '@' && !port && !keepTide) return alert('推計には座標（愛媛周辺）が必要です。');
+  if (!date || !place || (!port && !keepTide) || blocks.some(b => !val('time', b))) return alert('日付、場所、基準港、時刻を入力してください。');
   $('#reg').disabled = true;
   try {
     const photos = [];
     for (const p of picked) photos.push([p.bytes, await shrink(new Blob([p.bytes]), 355)]);
     const d = date.replace(/-/g, ''), start = Date.parse(date + 'T00:00:00+09:00');
-    const series = TideLib.calcFor(port, ports()).series(start);
-    const hours = Array.from({length: 24}, (_, h) => Math.max(-99, Math.round(series[1 + h * 12])));
-    const tide = hours.map(v => String(v).padStart(3)).join('');
-    const kbn = Moon.TIDE_NAME.ja[Moon.moonInfo(start).key], old = lunar(new Date(start + 43200000));
+    let tide, kbn, old, hours;
+    if (keepTide) { tide = first.tide_value; kbn = first.tide_kbn; old = first.yobi5; hours = Array.from({length: 24}, (_, h) => parseInt(tide.substr(h * 3, 3), 10)); }
+    else {
+      const series = TideLib.calcFor(port, ports()).series(start);
+      hours = Array.from({length: 24}, (_, h) => Math.max(-99, Math.round(series[1 + h * 12])));
+      tide = hours.map(v => String(v).padStart(3)).join('');
+      kbn = Moon.TIDE_NAME.ja[Moon.moonInfo(start).key]; old = lunar(new Date(start + 43200000));
+    }
     const stamp = Date.now().toString(36);
     db.run('begin');
-    for (const [i, b] of blocks.entries()) for (const s of b.querySelectorAll('.size')) {
+    let refetch = !editing;
+    for (const [i, b] of blocks.entries()) {
       const t = val('time', b).replace(':', '');
-      const row = {tyoka_date: d, tyoka_tm: t, tyoka_location: place, tide_location: port.jp, tide_value: tide, tide_kbn: kbn, yobi5: old, yobi4: String(hours[+t.slice(0,2)]),
-        gyosyu: val('gyosyu', b), fish_size: val('size', s), fish_count: +val('count', s) || 0, lure: val('lure', b), shikake: val('shikake', b), esa: val('esa', b),
-        yobi7: val('y7', b), yobi8: val('y8', b), yobi9: val('y9', b), memo: val('memo', b), yobi19: stamp + i, rank: 0, yobi20: 'new'};
-      db.run(`insert into tyoka(${Object.keys(row)}) values(${Object.keys(row).map(() => '?')})`, Object.values(row));
+      const row = {tyoka_date: d, tyoka_tm: t, tyoka_location: place, tide_location: val('port') === '@' ? '推計' : val('port'), tide_value: tide, tide_kbn: kbn, yobi5: old, yobi4: String(hours[+t.slice(0,2)]),
+        gyosyu: val('gyosyu', b), lure: val('lure', b), shikake: val('shikake', b), esa: val('esa', b),
+        yobi7: val('y7', b), yobi8: val('y8', b), yobi9: val('y9', b), memo: val('memo', b), yobi19: first?.yobi19 || stamp + i};
+      const sizes = [...b.querySelectorAll('.size')].map(s => ({fish_size: val('size', s), fish_count: +val('count', s) || 0}));
+      if (editing) refetch = saveEdit(row, sizes, d, place, !keepTide);
+      else sizes.forEach((s, j) => {
+        const o = {...row, ...s, memo: j ? '' : row.memo, rank: 0, yobi20: 'new'};
+        db.run(`insert into tyoka(${Object.keys(o)}) values(${Object.keys(o).map(() => '?')})`, Object.values(o));
+      });
     }
-    if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, port.jp]);
+    if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, val('port') === '@' ? '推計' : val('port')]);
     photos.forEach(([a, b]) => db.run('insert into photos(tyoka_date,place,image,thumb) values(?,?,?,?)', [d, place, a, b]));
-    db.run('insert or replace into places values(?,?,?)', [place, val('pos'), port.jp]);
+    const saved = q('select pos, port from places where name=?', [place])[0];
+    db.run('insert or replace into places values(?,?,?)', [place, val('pos') || saved?.pos || '', keepTide ? saved?.port || '' : val('port')]);
     db.run('commit');
-    await fillWeather(d).catch(() => alert('登録しました。気象データは取得できなかったので、詳細画面の「気象データを取得」を後で押してください。'));
+    if (refetch) await fillWeather(d).catch(() => alert('登録しました。気象データは取得できなかったので、詳細画面の「気象データを取得」を後で押してください。'));
     await persist();
     location.replace('#' + d);
-  } catch (e) { try { db.run('rollback'); } catch {} $('#reg').disabled = false; alert('登録できませんでした：' + e.message); }
+  } catch (e) { try { db.run('rollback'); } catch {} $('#reg').disabled = false; alert('保存できませんでした：' + e.message); }
 }
 
 function portPage() {
@@ -119,13 +188,23 @@ function portPage() {
   <div data-k="sub full"><label>表の貼り付け<textarea name="text" rows="6"></textarea></label></div>
   <button id="addport">追加する</button></div>`;
   const names = q("select distinct tyoka_location n from tyoka where ifnull(tyoka_location,'')<>'' order by 1").map(r => r.n);
-  $('.form').insertAdjacentHTML('beforeend', '<hr><b>釣り場ごとの潮位</b>' + names.map((n, i) => {
-    const set = q('select port from places where name=?', [n])[0]?.port;
-    return `<label>${esc(n)}<select data-place="${i}"><option value="">記録されたまま</option>${list.map(p => `<option ${p.jp === set ? 'selected' : ''}>${esc(p.jp)}</option>`).join('')}</select></label>`;
+  $('.form').insertAdjacentHTML('beforeend', `<hr><b>潮汐モデル（${getModel() ? '読み込み済み' : '未読み込み'}）</b>${field('tide_model.json を選ぶ', 'model', 'type="file" accept=".json" style="display:block"')}<hr><b>釣り場ごとの潮位</b>` + names.map((n, i) => {
+    const p = q('select pos, port from places where name=?', [n])[0];
+    return `<fieldset data-place="${i}"><legend>${esc(n)}</legend>${field('座標（緯度, 経度）', 'ppos', `value="${esc(p?.pos)}"`)}<select><option value="">記録されたまま</option><option value="@" ${p?.port === '@' ? 'selected' : ''}>この釣り場の推計（モデル）</option>${list.map(x => `<option ${x.jp === p?.port ? 'selected' : ''}>${esc(x.jp)}</option>`).join('')}</select></fieldset>`;
   }).join(''));
-  main.querySelectorAll('[data-place]').forEach(s => s.onchange = async () => {
-    const n = names[s.dataset.place], pos = q('select pos from places where name=?', [n])[0]?.pos || '';
-    db.run('insert or replace into places values(?,?,?)', [n, pos, s.value]);
+  $('[name=model]').onchange = async e => {
+    try {
+      const text = await e.target.files[0].text();
+      if (!JSON.parse(text).cells?.length) throw 0;
+      db.run('delete from model'); db.run('insert into model values(?)', [text]); modelData = undefined;
+      await persist(); portPage();
+    } catch { alert('潮汐モデルのファイルを読めませんでした。'); }
+  };
+  main.querySelectorAll('[data-place]').forEach(box => box.onchange = async e => {
+    const n = names[box.dataset.place], sel = $('select', box), pos = val('ppos', box);
+    if (e.target !== sel && modelPort(latlon(pos))) sel.value = '@';
+    if (sel.value === '@' && !modelPort(latlon(pos))) { alert('推計には、潮汐モデルの読み込みと、愛媛周辺の座標が必要です。'); sel.value = ''; }
+    db.run('insert or replace into places values(?,?,?)', [n, pos, sel.value]);
     await persist();
   });
   const kind = $('#kind');
@@ -168,6 +247,8 @@ addEventListener('click', async e => {
   const t = e.target.dataset;
   if (t.add === 'size') e.target.previousElementSibling.insertAdjacentHTML('beforeend', sizeRow());
   if (t.add === 'fish') $('#fishes').insertAdjacentHTML('beforeend', fish([...main.querySelectorAll('[name=time]')].pop()?.value));
+  if (t.old !== undefined) { editing.old[t.old].drop = true; e.target.parentElement.hidden = true; }
+  if (t.edit) location.hash = 'edit=' + t.edit;
   if (t.drop !== undefined) { picked.splice(t.drop, 1); showPicked(); }
   if (t.flip !== undefined) { picked[t.flip] = await prepare(new Blob([picked[t.flip].bytes]), true); showPicked(); }
   if (t.wx) { try { await fillWeather(t.wx); await persist(); render(); } catch { alert('取得できませんでした。通信状態を確認してください。'); } }

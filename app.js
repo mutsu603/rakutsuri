@@ -37,14 +37,21 @@ function chart(tide, times, big) {
 // 釣り場に設定した港があれば、その港で計算した潮位を使う
 let tideCache = {};
 function tideOf(r) {
-  const set = q('select port from places where name=?', [r.tyoka_location])[0]?.port;
+  const place = q('select pos, port from places where name=?', [r.tyoka_location])[0], set = place?.port;
+  if (set === '@') {
+    const k = r.tyoka_date + place.pos, m = modelPort(latlon(place.pos));
+    if (!m) return {tide: r.tide_value, name: r.tide_location};
+    tideCache[k] ||= hourly(m, [m], r.tyoka_date);
+    return {tide: tideCache[k], name: `潮汐モデル NAO.99Jb（国立天文台）の推計、格子まで約${m.km}km`};
+  }
   const all = set && set !== r.tide_location ? ports() : null;
   const port = all?.find(p => p.jp === set);
   if (!port) return {tide: r.tide_value, name: r.tide_location};
   const k = r.tyoka_date + set;
-  tideCache[k] ||= Array.from({length: 24}, (_, h) => String(Math.max(-99, Math.round(TideLib.calcFor(port, all).height(Date.parse(`${ymd(r.tyoka_date).replace(/\//g, '-')}T00:00:00+09:00`) + h * 3600000)))).padStart(3)).join('');
+  tideCache[k] ||= hourly(port, all, r.tyoka_date);
   return {tide: tideCache[k], name: set};
 }
+const hourly = (port, all, d) => { const t0 = Date.parse(`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6)}T00:00:00+09:00`), c = TideLib.calcFor(port, all); return Array.from({length: 24}, (_, h) => String(Math.max(-99, Math.round(c.height(t0 + h * 3600000)))).padStart(3)).join(''); };
 const range = a => { const n = a.map(parseFloat).filter(Number.isFinite); if (!n.length) return ''; const lo = Math.min(...n).toFixed(1), hi = Math.max(...n).toFixed(1); return lo === hi ? lo : `${lo}～${hi}`; };
 
 function list() {
@@ -83,16 +90,18 @@ function detail(d) {
       <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${parseInt(tideOf(r).tide.substr(+r.tyoka_tm.slice(0,2) * 3, 3), 10)}cm${r.yobi18 ? '　海水温 ' + esc(r.yobi18) + '℃' : ''}</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
       ${a.flatMap(x => [x.pic_image, x.blob1, x.blob2, x.blob3]).map(img).join('')}
       <dl>${[['魚種',r.gyosyu],['サイズ・数',a.map(x => `${x.fish_size ? x.fish_size + 'cm' : 'サイズ未入力'} × ${x.fish_count}`).join('、')],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
-        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>${r.yobi20 === 'new' ? `<button data-del="${a.map(x => x.seq_no)}">この記録を削除</button>` : ''}</section>`; }).join('') +
+        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl><p class="acts"><button data-edit="${a.map(x => x.seq_no)}">編集</button> <button data-del="${a.map(x => x.seq_no)}">この記録を削除</button></p></section>`; }).join('') +
     (rows.some(r => r.yobi20 === 'new' && !r.kion) ? `<button class="more" data-wx="${d}">気象データを取得</button>` : '') +
     '<p class="msg"><a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></p>';
 }
 
 function render() {
-  tideCache = {};
+  tideCache = {}; modelData = undefined;
   if (!db) return say('右上の「バックアップを読み込む」から、<br>.bak ファイルを選んでください。');
   urls.forEach(URL.revokeObjectURL); urls = [];
   const d = location.hash.slice(1);
+  if (d.startsWith('edit=')) { document.getElementById('title').textContent = '‹ 戻る　編集'; scrollTo(0, 0); return editForm(d.slice(5).split(',').map(Number)); }
+  editing = null;
   if (d === 'add' || d === 'ports') { document.getElementById('title').textContent = '‹ 戻る　' + (d === 'add' ? '新規登録' : '基準港'); scrollTo(0, 0); return d === 'add' ? addForm() : portPage(); }
   document.getElementById('title').classList.toggle('back', !!d);
   document.getElementById('title').textContent = d ? '‹ 戻る　' + ymd(d) : 'ラク釣記';
