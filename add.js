@@ -97,13 +97,15 @@ function addForm() {
   [['p','tyoka_location'],['g','gyosyu'],['l','lure'],['s','shikake'],['e','esa'],['7','yobi7'],['8','yobi8'],['9','yobi9']].map(([i, c]) => datalist('l-' + i, c)).join('');
   const port = $('[name=port]'), pos = $('[name=pos]');
   const near = () => { const a = latlon(pos.value); if (a) port.value = modelPort(a) ? '@' : nearest(...a); };
-  pos.onchange = near;
+  pos.onchange = () => { pos.dataset.auto = ''; near(); };
   $('[name=place]').onchange = () => {
     const name = val('place'), p = q('select * from places where name=?', [name])[0];
-    pos.value = p?.pos || '';
-    const last = p?.port || q('select tide_location t from tyoka where tyoka_location=? order by tyoka_date desc limit 1', [name])[0]?.t;
-    if (last) port.value = last; else near();
+    // 手入力した座標は消さない
+    if (p?.pos) { pos.value = p.pos; pos.dataset.auto = '1'; } else if (pos.dataset.auto) { pos.value = ''; pos.dataset.auto = ''; }
+    const last = q('select tide_location t from tyoka where tyoka_location=? order by tyoka_date desc limit 1', [name])[0]?.t;
+    if (p?.port) port.value = p.port; else if (modelPort(latlon(pos.value))) port.value = '@'; else if (last && last !== '推計') port.value = last; else near();
   };
+  if (!getModel()) port.parentElement.insertAdjacentHTML('afterend', '<p>※潮汐モデルが未読み込みです。推計を使うには「基準港・釣り場」で読み込んでください。</p>');
   $('#gps').onclick = () => navigator.geolocation.getCurrentPosition(g => { pos.value = `${g.coords.latitude.toFixed(5)}, ${g.coords.longitude.toFixed(5)}`; near(); }, () => alert('現在地を取得できませんでした。位置情報の許可を確認してください。'));
   picked = []; editing = null;
   $('[name=photo]').onchange = async e => {
