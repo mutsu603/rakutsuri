@@ -56,7 +56,7 @@ const range = a => { const n = a.map(parseFloat).filter(Number.isFinite); if (!n
 
 function list() {
   const days = q('select distinct tyoka_date d from tyoka order by d desc');
-  main.innerHTML = '<nav><a class="btn" href="#add">＋ 新規登録</a> <a class="btn" href="#ports">基準港・釣り場</a> <button id="save">書き出し</button></nav>' + days.slice(0, shown).map(({d}) => {
+  main.innerHTML = '<nav><a class="btn" href="#add">＋ 新規登録</a> <a class="btn" href="#ports">基準港・釣り場</a> <button id="save">書き出し</button><br><a class="btn" href="#search">検索</a> <a class="btn" href="#graph">グラフ</a> <a class="btn" href="#rename">一括修正</a></nav>' + days.slice(0, shown).map(({d}) => {
     const rows = q('select tyoka_date,tide_location,kion,husoku,kazamuki,tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
     const w = q('select * from dairy where tyoka_date=?', [d])[0] || {};
     const places = {};
@@ -102,6 +102,8 @@ function render() {
   const d = location.hash.slice(1);
   if (d.startsWith('edit=')) { document.getElementById('title').textContent = '‹ 戻る　編集'; scrollTo(0, 0); return editForm(d.slice(5).split(',').map(Number)); }
   editing = null;
+  const extra = {search: ['検索', searchPage], graph: ['グラフ', graphPage], rename: ['一括修正', renamePage]}[d];
+  if (extra) { document.getElementById('title').textContent = '‹ 戻る　' + extra[0]; extra[1](); return scrollTo(0, d === 'search' ? searchY : 0); }
   if (d === 'add' || d === 'ports') { document.getElementById('title').textContent = '‹ 戻る　' + (d === 'add' ? '新規登録' : '基準港'); scrollTo(0, 0); return d === 'add' ? addForm() : portPage(); }
   document.getElementById('title').classList.toggle('back', !!d);
   document.getElementById('title').textContent = d ? '‹ 戻る　' + ymd(d) : 'ラク釣記';
