@@ -21,17 +21,25 @@ function datalist(id, col) {
   return `<datalist id="${id}">${q(`select ${col} v from tyoka where ifnull(${col},'')<>'' group by 1 order by count(*) desc`).map(r => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
 }
 const sizeRow = () => `<div class="size">${field('サイズ(cm)', 'size', 'inputmode="decimal"')}${field('数', 'count', 'type="number" min="1" value="1"')}</div>`;
-const fish = () => `<fieldset class="fish"><legend>魚種</legend>${field('時刻', 'time', 'type="time"')}${field('魚種', 'gyosyu', 'list="l-g"')}<div class="sizes">${sizeRow()}</div><button type="button" data-add="size">＋ サイズ</button>${field('ルアー', 'lure', 'list="l-l"')}${field('仕掛け', 'shikake', 'list="l-s"')}${field('エサ', 'esa', 'list="l-e"')}</fieldset>`;
+const fish = (time = '') => `<fieldset class="fish"><legend>魚の記録</legend>${field('時刻', 'time', `type="time" value="${time}"`)}${field('魚種', 'gyosyu', 'list="l-g"')}<div class="sizes">${sizeRow()}</div><button type="button" data-add="size">＋ サイズ</button>${field('ルアー', 'lure', 'list="l-l"')}${field('仕掛け', 'shikake', 'list="l-s"')}${field('エサ', 'esa', 'list="l-e"')}${field('その他1', 'y7', 'list="l-7"')}${field('その他2', 'y8', 'list="l-8"')}${field('その他3', 'y9', 'list="l-9"')}<label>メモ<textarea name="memo" rows="3"></textarea></label></fieldset>`;
+
+let picked = [];
+function showPicked() {
+  $('#thumbs').innerHTML = picked.map((p, i) => `<div><img src="${p.url}" alt="選んだ写真"><button type="button" data-flip="${i}">180°回転</button> <button type="button" data-drop="${i}">外す</button></div>`).join('');
+}
+async function prepare(blob, flip) {
+  const bytes = await shrink(blob, 1422, flip);
+  return {bytes, url: URL.createObjectURL(new Blob([bytes], {type: 'image/jpeg'}))};
+}
 
 function addForm() {
   main.innerHTML = `<div class="form">${field('日付', 'date', `type="date" value="${new Date().toLocaleDateString('sv')}"`)}
   ${field('場所', 'place', 'list="l-p"')}${field('座標（緯度, 経度）', 'pos', 'placeholder="33.388, 132.079"')}<button type="button" id="gps">現在地を使う</button>
   <label>潮位の基準港<select name="port">${ports().map(p => `<option>${esc(p.jp)}</option>`).join('')}</select></label>
-  ${field('写真（複数選択できます）', 'photo', 'type="file" accept="image/*" multiple style="display:block"')}
+  ${field('写真（1枚ずつ追加もできます）', 'photo', 'type="file" accept="image/*" multiple style="display:block"')}<div class="thumbs" id="thumbs"></div>
   <div id="fishes">${fish()}</div><button type="button" data-add="fish">＋ 魚種</button>
-  ${field('天気', 'weather', 'list="l-w"')}${field('その他1', 'y7', 'list="l-7"')}${field('その他2', 'y8', 'list="l-8"')}${field('その他3', 'y9', 'list="l-9"')}
-  <label>メモ<textarea name="memo" rows="3"></textarea></label><button id="reg">登録する</button></div>` +
-  [['p','tyoka_location'],['g','gyosyu'],['l','lure'],['s','shikake'],['e','esa'],['w','yobi1'],['7','yobi7'],['8','yobi8'],['9','yobi9']].map(([i, c]) => datalist('l-' + i, c)).join('');
+  <p>天気・気温・風・海水温は、登録時に自動で取得します。</p><button id="reg">登録する</button></div>` +
+  [['p','tyoka_location'],['g','gyosyu'],['l','lure'],['s','shikake'],['e','esa'],['7','yobi7'],['8','yobi8'],['9','yobi9']].map(([i, c]) => datalist('l-' + i, c)).join('');
   const port = $('[name=port]'), pos = $('[name=pos]');
   const near = () => { const a = latlon(pos.value); if (a) port.value = nearest(...a); };
   pos.onchange = near;
@@ -42,12 +50,24 @@ function addForm() {
     if (last) port.value = last; else near();
   };
   $('#gps').onclick = () => navigator.geolocation.getCurrentPosition(g => { pos.value = `${g.coords.latitude.toFixed(5)}, ${g.coords.longitude.toFixed(5)}`; near(); }, () => alert('現在地を取得できませんでした。位置情報の許可を確認してください。'));
+  picked = [];
+  $('[name=photo]').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = ''; $('#reg').disabled = true;
+    try { for (const file of files) { picked.push(await prepare(file)); showPicked(); } }
+    catch { alert('読み込めない写真がありました。'); }
+    $('#reg').disabled = false;
+  };
   $('#reg').onclick = register;
 }
-async function shrink(file, max) {
-  const b = await createImageBitmap(file), k = Math.min(1, max / Math.max(b.width, b.height)), c = document.createElement('canvas');
-  c.width = b.width * k; c.height = b.height * k;
-  c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+// 縦向きの写真は横向きに回転する
+async function shrink(file, max, flip) {
+  const b = await createImageBitmap(file), turn = b.height > b.width;
+  const k = Math.min(1, max / Math.max(b.width, b.height)), w = b.width * k, h = b.height * k;
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = turn ? h : w; c.height = turn ? w : h;
+  x.translate(c.width / 2, c.height / 2);
+  x.rotate((turn ? -Math.PI / 2 : 0) + (flip ? Math.PI : 0));
+  x.drawImage(b, -w / 2, -h / 2, w, h);
   return new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', .85))).arrayBuffer());
 }
 function lunar(date) {
@@ -62,26 +82,26 @@ async function register() {
   $('#reg').disabled = true;
   try {
     const photos = [];
-    for (const f of $('[name=photo]').files) photos.push([await shrink(f, 1422), await shrink(f, 355)]);
+    for (const p of picked) photos.push([p.bytes, await shrink(new Blob([p.bytes]), 355)]);
     const d = date.replace(/-/g, ''), start = Date.parse(date + 'T00:00:00+09:00');
     const series = TideLib.calcFor(port, ports()).series(start);
     const hours = Array.from({length: 24}, (_, h) => Math.max(-99, Math.round(series[1 + h * 12])));
     const tide = hours.map(v => String(v).padStart(3)).join('');
     const kbn = Moon.TIDE_NAME.ja[Moon.moonInfo(start).key], old = lunar(new Date(start + 43200000));
-    let memo = val('memo');
+    const stamp = Date.now().toString(36);
     db.run('begin');
-    for (const b of blocks) for (const s of b.querySelectorAll('.size')) {
+    for (const [i, b] of blocks.entries()) for (const s of b.querySelectorAll('.size')) {
       const t = val('time', b).replace(':', '');
       const row = {tyoka_date: d, tyoka_tm: t, tyoka_location: place, tide_location: port.jp, tide_value: tide, tide_kbn: kbn, yobi5: old, yobi4: String(hours[+t.slice(0,2)]),
         gyosyu: val('gyosyu', b), fish_size: val('size', s), fish_count: +val('count', s) || 0, lure: val('lure', b), shikake: val('shikake', b), esa: val('esa', b),
-        yobi1: val('weather'), yobi7: val('y7'), yobi8: val('y8'), yobi9: val('y9'), memo, rank: 0, yobi20: 'new'};
-      memo = '';
+        yobi7: val('y7', b), yobi8: val('y8', b), yobi9: val('y9', b), memo: val('memo', b), yobi19: stamp + i, rank: 0, yobi20: 'new'};
       db.run(`insert into tyoka(${Object.keys(row)}) values(${Object.keys(row).map(() => '?')})`, Object.values(row));
     }
     if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, port.jp]);
     photos.forEach(([a, b]) => db.run('insert into photos(tyoka_date,place,image,thumb) values(?,?,?,?)', [d, place, a, b]));
     db.run('insert or replace into places values(?,?,?)', [place, val('pos'), port.jp]);
     db.run('commit');
+    await fillWeather(d).catch(() => alert('登録しました。気象データは取得できなかったので、詳細画面の「気象データを取得」を後で押してください。'));
     await persist();
     location.replace('#' + d);
   } catch (e) { try { db.run('rollback'); } catch {} $('#reg').disabled = false; alert('登録できませんでした：' + e.message); }
@@ -137,12 +157,15 @@ function portPage() {
 addEventListener('click', async e => {
   const t = e.target.dataset;
   if (t.add === 'size') e.target.previousElementSibling.insertAdjacentHTML('beforeend', sizeRow());
-  if (t.add === 'fish') $('#fishes').insertAdjacentHTML('beforeend', fish());
+  if (t.add === 'fish') $('#fishes').insertAdjacentHTML('beforeend', fish([...main.querySelectorAll('[name=time]')].pop()?.value));
+  if (t.drop !== undefined) { picked.splice(t.drop, 1); showPicked(); }
+  if (t.flip !== undefined) { picked[t.flip] = await prepare(new Blob([picked[t.flip].bytes]), true); showPicked(); }
+  if (t.wx) { try { await fillWeather(t.wx); await persist(); render(); } catch { alert('取得できませんでした。通信状態を確認してください。'); } }
   if (t.port !== undefined) {
     const list = ports(), p = list[t.port];
     if (list.some(x => x.sub?.of === p.id)) return alert('この港を基準にした補正港があるため、削除できません。');
     if (!confirm(p.jp + 'を削除しますか？')) return;
     db.run('delete from ports where name=?', [p.jp]); await persist(); portPage();
   }
-  if (t.del && confirm('この記録を削除しますか？')) { db.run('delete from tyoka where seq_no=?', [+t.del]); db.run('delete from photos where not exists(select 1 from tyoka t where t.tyoka_date=photos.tyoka_date and t.tyoka_location=photos.place)'); await persist(); render(); }
+  if (t.del && confirm('この記録を削除しますか？')) { t.del.split(',').forEach(n => db.run('delete from tyoka where seq_no=?', [+n])); db.run('delete from photos where not exists(select 1 from tyoka t where t.tyoka_date=photos.tyoka_date and t.tyoka_location=photos.place)'); await persist(); render(); }
 });

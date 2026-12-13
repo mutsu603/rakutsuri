@@ -53,24 +53,32 @@ function list() {
 }
 
 function detail(d) {
-  const rows = q('select * from tyoka where tyoka_date=? order by tyoka_tm', [d]);
+  const rows = q('select * from tyoka where tyoka_date=? order by tyoka_tm, seq_no', [d]);
   if (!rows.length) return say('この日の記録はありません。');
   const places = [...new Set(rows.map(r => r.tide_location))];
+  const blocks = new Map();
+  for (const r of rows) {
+    const k = r.yobi19 || JSON.stringify([r.tyoka_tm, r.tyoka_location, r.tide_location, r.gyosyu, r.lure, r.shikake, r.esa, r.yobi7, r.yobi8, r.yobi9, r.memo]);
+    blocks.has(k) ? blocks.get(k).push(r) : blocks.set(k, [r]);
+  }
   main.innerHTML = places.map(p => { const a = rows.filter(r => r.tide_location === p); return `<div class="big">潮位：${esc(p)}　${esc(a[0].tide_kbn)}${old(a[0].yobi5)}${chart(a[0].tide_value, a.map(r => r.tyoka_tm), true)}</div>`; }).join('') +
     q('select place,image from photos where tyoka_date=?', [d]).map(x => `<section class="card"><b>${esc(x.place)}</b>${img(x.image)}</section>`).join('') +
-    rows.map(r => `<section class="card"><div class="head"><div><div class="date">${hm(r.tyoka_tm)}</div><div class="r">${esc(r.tyoka_location)}</div></div>
-      <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${esc(r.yobi4)}cm</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
-      ${[r.pic_image, r.blob1, r.blob2, r.blob3].map(img).join('')}
-      <dl>${[['魚種',r.gyosyu],['サイズ',r.fish_size && r.fish_size+'cm'],['数',r.fish_count],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
-        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>${r.yobi20 === 'new' ? `<button data-del="${r.seq_no}">この記録を削除</button>` : ''}</section>`).join('');
+    [...blocks.values()].map(a => { const r = a[0]; return `<section class="card"><div class="head"><div><div class="date">${hm(r.tyoka_tm)}</div><div class="r">${esc(r.tyoka_location)}</div></div>
+      <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${esc(r.yobi4)}cm${r.yobi18 ? '　海水温 ' + esc(r.yobi18) + '℃' : ''}</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
+      ${a.flatMap(x => [x.pic_image, x.blob1, x.blob2, x.blob3]).map(img).join('')}
+      <dl>${[['魚種',r.gyosyu],['サイズ・数',a.map(x => `${x.fish_size ? x.fish_size + 'cm' : 'サイズ未入力'} × ${x.fish_count}`).join('、')],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
+        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>${r.yobi20 === 'new' ? `<button data-del="${a.map(x => x.seq_no)}">この記録を削除</button>` : ''}</section>`; }).join('') +
+    (rows.some(r => r.yobi20 === 'new' && !r.kion) ? `<button class="more" data-wx="${d}">気象データを取得</button>` : '') +
+    '<p class="msg"><a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></p>';
 }
 
 function render() {
   if (!db) return say('右上の「バックアップを読み込む」から、<br>.bak ファイルを選んでください。');
   urls.forEach(URL.revokeObjectURL); urls = [];
   const d = location.hash.slice(1);
-  if (d === 'add' || d === 'ports') { document.getElementById('title').textContent = '‹ ' + (d === 'add' ? '新規登録' : '基準港'); scrollTo(0, 0); return d === 'add' ? addForm() : portPage(); }
-  document.getElementById('title').textContent = d ? '‹ ' + ymd(d) : 'ラク釣記';
+  if (d === 'add' || d === 'ports') { document.getElementById('title').textContent = '‹ 戻る　' + (d === 'add' ? '新規登録' : '基準港'); scrollTo(0, 0); return d === 'add' ? addForm() : portPage(); }
+  document.getElementById('title').classList.toggle('back', !!d);
+  document.getElementById('title').textContent = d ? '‹ 戻る　' + ymd(d) : 'ラク釣記';
   if (d) { detail(d); scrollTo(0, 0); } else { list(); scrollTo(0, listY); }
 }
 
