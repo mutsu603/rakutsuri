@@ -1,0 +1,103 @@
+let SQL, db, shown = 30, listY = 0, urls = [];
+const main = document.getElementById('main');
+const esc = s => String(s ?? '').replace(/\s*[)\]]$/, '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const say = s => main.innerHTML = `<p class="msg">${s}</p>`;
+const q = (sql, p = []) => { const st = db.prepare(sql); st.bind(p); const a = []; while (st.step()) a.push(st.getAsObject()); st.free(); return a; };
+const img = b => { if (!b || !b.length) return ''; const u = URL.createObjectURL(new Blob([b], {type:'image/jpeg'})); urls.push(u); return `<img src="${u}" alt="釣果の写真">`; };
+const ymd = d => `${d.slice(0,4)}/${d.slice(4,6)}/${d.slice(6)}`;
+const hm = t => t ? `${t.slice(0,2)}:${t.slice(2)}` : '';
+const old = d => d ? ` (旧暦 ${d.slice(4,6)}/${d.slice(6)})` : '';
+
+// 端末内への保存（IndexedDB）
+function store(mode, fn) {
+  return new Promise((ok, ng) => {
+    const o = indexedDB.open('rakutsuri', 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('f');
+    o.onerror = () => ng(o.error);
+    o.onsuccess = () => {
+      const tx = o.result.transaction('f', mode), r = fn(tx.objectStore('f'));
+      tx.oncomplete = () => ok(r.result); tx.onabort = () => ng(tx.error);
+    };
+  });
+}
+
+function chart(tide, times, big) {
+  if (!tide) return '';
+  const hit = new Set(times.filter(Boolean).map(t => +t.slice(0,2)));
+  let s = '';
+  for (let h = 0; h < 24; h++) {
+    const v = parseInt(tide.substr(h*3, 3), 10), y = 100 - Math.max(v,0)/400*100;
+    s += `<rect x="${h*10+1}" y="${v < 0 ? 100 : y}" width="8" height="${Math.abs(v)/4}" fill="${hit.has(h) ? '#ff0a43' : '#4387e8'}"/>`;
+    if (big && h % 3 === 0) s += `<text x="${h*10+2}" y="128" font-size="9">${h}</text>`;
+    if (big && hit.has(h)) s += `<text x="${h*10+5}" y="${y-3}" font-size="9" text-anchor="middle">${v}</text>`;
+  }
+  return `<svg viewBox="0 -10 240 ${big ? 142 : 125}" role="img" aria-label="潮位グラフ">${s}</svg>`;
+}
+
+function list() {
+  const days = q('select distinct tyoka_date d from tyoka order by d desc');
+  main.innerHTML = days.slice(0, shown).map(({d}) => {
+    const rows = q('select tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
+    const w = q('select * from dairy where tyoka_date=?', [d])[0] || {};
+    const places = {};
+    rows.forEach(r => { const p = places[r.tyoka_location || '場所未設定'] ||= {}; const f = r.gyosyu || '魚種未設定'; p[f] = (p[f] || 0) + (r.fish_count || 0); });
+    return `<a class="day" href="#${d}"><div class="head"><div class="date">${ymd(d)}</div>
+      <div><div class="t">気温 ${esc(w.kion_min)}～${esc(w.kion_max)}℃</div><div class="w">風 ${esc(w.kazamuki)} ${esc(w.husoku)}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div></div>
+      <div><div class="r">${esc(rows[0].tide_kbn)}${old(rows[0].yobi5)}</div>${chart(rows[0].tide_value, rows.map(r => r.tyoka_tm))}</div></div>
+      ${Object.entries(places).map(([p, f]) => `<div class="sum">${esc(p)}：${Object.entries(f).map(([n, c]) => `${esc(n)} ${c}`).join('、')}</div>`).join('')}
+      <div class="pics">${rows.map(r => img(r.pic_image_sub)).join('')}</div></a>`;
+  }).join('') + (days.length > shown ? '<button class="more" id="more">前を読み込む</button>' : '');
+  const m = document.getElementById('more');
+  if (m) m.onclick = () => { listY = scrollY; shown += 30; render(); };
+}
+
+function detail(d) {
+  const rows = q('select * from tyoka where tyoka_date=? order by tyoka_tm', [d]);
+  if (!rows.length) return say('この日の記録はありません。');
+  const places = [...new Set(rows.map(r => r.tide_location))];
+  main.innerHTML = places.map(p => { const a = rows.filter(r => r.tide_location === p); return `<div class="big">潮位：${esc(p)}　${esc(a[0].tide_kbn)}${old(a[0].yobi5)}${chart(a[0].tide_value, a.map(r => r.tyoka_tm), true)}</div>`; }).join('') +
+    rows.map(r => `<section class="card"><div class="head"><div><div class="date">${hm(r.tyoka_tm)}</div><div class="r">${esc(r.tyoka_location)}</div></div>
+      <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${esc(r.yobi4)}cm</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
+      ${[r.pic_image, r.blob1, r.blob2, r.blob3].map(img).join('')}
+      <dl>${[['魚種',r.gyosyu],['サイズ',r.fish_size && r.fish_size+'cm'],['数',r.fish_count],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
+        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl></section>`).join('');
+}
+
+function render() {
+  if (!db) return say('右上の「バックアップを読み込む」から、<br>.bak ファイルを選んでください。');
+  urls.forEach(URL.revokeObjectURL); urls = [];
+  const d = location.hash.slice(1);
+  document.getElementById('title').textContent = d ? '‹ ' + ymd(d) : 'ラク釣記';
+  if (d) { detail(d); scrollTo(0, 0); } else { list(); scrollTo(0, listY); }
+}
+
+function open(bytes) {
+  const next = new SQL.Database(bytes);
+  next.exec('select seq_no from tyoka limit 1; select seq_no from dairy limit 1');
+  db = next;
+}
+
+document.getElementById('title').onclick = () => { if (location.hash) history.back(); };
+document.getElementById('file').onchange = async e => {
+  const f = e.target.files[0];
+  if (!f || !SQL) return;
+  say('読み込んでいます…');
+  try { const bytes = new Uint8Array(await f.arrayBuffer()); open(bytes); }
+  catch { render(); return alert('ラク釣記のバックアップとして読めませんでした。.bak ファイルを選び直してください。'); }
+  listY = 0; history.replaceState(null, '', location.pathname); render();
+  try { await store('readwrite', s => s.put(f, 'backup')); navigator.storage?.persist?.(); }
+  catch { alert('端末に保存できませんでした。次回もう一度読み込んでください。'); }
+};
+addEventListener('click', e => { if (e.target.closest('a.day')) listY = scrollY; });
+addEventListener('hashchange', render);
+history.scrollRestoration = 'manual';
+
+(async () => {
+  try {
+    SQL = await initSqlJs({ locateFile: f => 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/' + f });
+    const saved = await store('readonly', s => s.get('backup'));
+    if (saved) open(new Uint8Array(await saved.arrayBuffer()));
+    render();
+  } catch { say('起動できませんでした。通信できる状態で開き直してください。'); }
+})();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
