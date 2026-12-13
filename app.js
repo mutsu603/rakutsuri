@@ -36,17 +36,18 @@ function chart(tide, times, big) {
 
 function list() {
   const days = q('select distinct tyoka_date d from tyoka order by d desc');
-  main.innerHTML = days.slice(0, shown).map(({d}) => {
+  main.innerHTML = '<nav><a class="btn" href="#add">＋ 新規登録</a> <a class="btn" href="#ports">基準港</a> <button id="save">書き出し</button></nav>' + days.slice(0, shown).map(({d}) => {
     const rows = q('select tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
     const w = q('select * from dairy where tyoka_date=?', [d])[0] || {};
     const places = {};
     rows.forEach(r => { const p = places[r.tyoka_location || '場所未設定'] ||= {}; const f = r.gyosyu || '魚種未設定'; p[f] = (p[f] || 0) + (r.fish_count || 0); });
     return `<a class="day" href="#${d}"><div class="head"><div class="date">${ymd(d)}</div>
-      <div><div class="t">気温 ${esc(w.kion_min)}～${esc(w.kion_max)}℃</div><div class="w">風 ${esc(w.kazamuki)} ${esc(w.husoku)}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div></div>
+      <div ${w.kion_min ? '' : 'hidden'}><div class="t">気温 ${esc(w.kion_min)}～${esc(w.kion_max)}℃</div><div class="w">風 ${esc(w.kazamuki)} ${esc(w.husoku)}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div></div>
       <div><div class="r">${esc(rows[0].tide_kbn)}${old(rows[0].yobi5)}</div>${chart(rows[0].tide_value, rows.map(r => r.tyoka_tm))}</div></div>
       ${Object.entries(places).map(([p, f]) => `<div class="sum">${esc(p)}：${Object.entries(f).map(([n, c]) => `${esc(n)} ${c}`).join('、')}</div>`).join('')}
-      <div class="pics">${rows.map(r => img(r.pic_image_sub)).join('')}</div></a>`;
+      <div class="pics">${rows.map(r => img(r.pic_image_sub)).join('')}${q('select thumb from photos where tyoka_date=?', [d]).map(x => img(x.thumb)).join('')}</div></a>`;
   }).join('') + (days.length > shown ? '<button class="more" id="more">前を読み込む</button>' : '');
+  document.getElementById('save').onclick = exportDb;
   const m = document.getElementById('more');
   if (m) m.onclick = () => { listY = scrollY; shown += 30; render(); };
 }
@@ -56,17 +57,19 @@ function detail(d) {
   if (!rows.length) return say('この日の記録はありません。');
   const places = [...new Set(rows.map(r => r.tide_location))];
   main.innerHTML = places.map(p => { const a = rows.filter(r => r.tide_location === p); return `<div class="big">潮位：${esc(p)}　${esc(a[0].tide_kbn)}${old(a[0].yobi5)}${chart(a[0].tide_value, a.map(r => r.tyoka_tm), true)}</div>`; }).join('') +
+    q('select place,image from photos where tyoka_date=?', [d]).map(x => `<section class="card"><b>${esc(x.place)}</b>${img(x.image)}</section>`).join('') +
     rows.map(r => `<section class="card"><div class="head"><div><div class="date">${hm(r.tyoka_tm)}</div><div class="r">${esc(r.tyoka_location)}</div></div>
       <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${esc(r.yobi4)}cm</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
       ${[r.pic_image, r.blob1, r.blob2, r.blob3].map(img).join('')}
       <dl>${[['魚種',r.gyosyu],['サイズ',r.fish_size && r.fish_size+'cm'],['数',r.fish_count],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
-        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl></section>`).join('');
+        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl>${r.yobi20 === 'new' ? `<button data-del="${r.seq_no}">この記録を削除</button>` : ''}</section>`).join('');
 }
 
 function render() {
   if (!db) return say('右上の「バックアップを読み込む」から、<br>.bak ファイルを選んでください。');
   urls.forEach(URL.revokeObjectURL); urls = [];
   const d = location.hash.slice(1);
+  if (d === 'add' || d === 'ports') { document.getElementById('title').textContent = '‹ ' + (d === 'add' ? '新規登録' : '基準港'); scrollTo(0, 0); return d === 'add' ? addForm() : portPage(); }
   document.getElementById('title').textContent = d ? '‹ ' + ymd(d) : 'ラク釣記';
   if (d) { detail(d); scrollTo(0, 0); } else { list(); scrollTo(0, listY); }
 }
@@ -74,13 +77,13 @@ function render() {
 function open(bytes) {
   const next = new SQL.Database(bytes);
   next.exec('select seq_no from tyoka limit 1; select seq_no from dairy limit 1');
-  db = next;
+  db = next; setup();
 }
 
 document.getElementById('title').onclick = () => { if (location.hash) history.back(); };
 document.getElementById('file').onchange = async e => {
   const f = e.target.files[0];
-  if (!f || !SQL) return;
+  if (!f || !SQL || (db && !confirm('今のデータは、選んだファイルの内容に置き換わります。よろしいですか？'))) return;
   say('読み込んでいます…');
   try { const bytes = new Uint8Array(await f.arrayBuffer()); open(bytes); }
   catch { render(); return alert('ラク釣記のバックアップとして読めませんでした。.bak ファイルを選び直してください。'); }

@@ -1,12 +1,12 @@
 // 自分のファイルは通信を優先し、圏外では保存済みを使う
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/';
-const FILES = ['./', 'index.html', 'app.js', 'manifest.json', 'icon.png', CDN + 'sql-wasm.js', CDN + 'sql-wasm.wasm'];
-self.addEventListener('install', e => e.waitUntil(caches.open('v1').then(c => c.addAll(FILES)).then(() => skipWaiting())));
+const FILES = ['./', 'index.html', 'app.js', 'add.js', 'tide.js', 'fit.js', 'manifest.json', 'icon.png', CDN + 'sql-wasm.js', CDN + 'sql-wasm.wasm'];
+self.addEventListener('install', e => e.waitUntil(caches.open('v2').then(c => c.addAll(FILES)).then(() => skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(clients.claim()));
 self.addEventListener('fetch', e => {
   const r = e.request;
   if (r.method !== 'GET') return;
-  const net = () => fetch(r).then(res => { if (res.ok) { const copy = res.clone(); caches.open('v1').then(c => c.put(r, copy)); } return res; });
+  const net = () => fetch(r).then(res => { if (res.ok) { const copy = res.clone(); caches.open('v2').then(c => c.put(r, copy)); } return res; });
   e.respondWith(r.url.startsWith(CDN)
     ? caches.match(r).then(hit => hit || net())
     : net().catch(() => caches.match(r, {ignoreSearch: true})));
