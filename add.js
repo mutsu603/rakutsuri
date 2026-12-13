@@ -199,7 +199,7 @@ function portPage() {
       const text = await e.target.files[0].text();
       if (!JSON.parse(text).cells?.length) throw 0;
       db.run('delete from model'); db.run('insert into model values(?)', [text]); modelData = undefined;
-      await persist(); portPage();
+      await persist(); portPage(); alert('潮汐モデルを読み込みました。');
     } catch { alert('潮汐モデルのファイルを読めませんでした。'); }
   };
   main.querySelectorAll('[data-place]').forEach(box => box.onchange = async e => {
