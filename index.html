@@ -1,6 +1,6 @@
 <!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#2f3e9e"><title>ラク釣記</title>
+<meta name="theme-color" content="#2f3e9e"><title>マイ釣記</title>
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon.png">
 <style>
 body{margin:0;background:#c4c4c4;color:#222;font-family:sans-serif}
@@ -18,8 +18,16 @@ svg{width:100%;display:block}
 .card .head{grid-template-columns:1fr auto}.card img{width:100%;display:block;margin-bottom:4px}
 dl{display:grid;grid-template-columns:6em 1fr;gap:4px;margin:0;padding:10px}dd{margin:0;overflow-wrap:anywhere}
 nav{padding:8px;text-align:center}a.btn{text-decoration:none;display:inline-block}.form{background:#fff;padding:10px}.form label{display:block;margin:8px 0;font-size:13px}.form input,.form select,.form textarea{display:block;box-sizing:border-box;width:100%;font-size:16px;padding:7px}fieldset{margin:8px 0;min-width:0}.size{display:flex;gap:6px}header{padding-left:max(16px,env(safe-area-inset-left))}#title{padding:14px 8px}#title.back{background:#4d4d4d;border-radius:8px;padding:14px 16px}fieldset{border:2px solid #2f3e9e;border-radius:8px;background:#eef0fa}.thumbs{display:flex;flex-wrap:wrap;gap:8px}.thumbs img{width:140px;display:block}body{-webkit-user-select:none;user-select:none}input,textarea{-webkit-user-select:text;user-select:text}#title{background:none;border:0;font-weight:bold;font-size:17px}#title{white-space:nowrap}header label.btn{font-size:12px}.acts{margin:0;padding:10px;display:flex;justify-content:space-between}nav .btn,nav button{margin:3px}.hit{display:flex;gap:8px;background:#fff;padding:6px;font-size:14px}.hit img{width:110px;height:62px;object-fit:cover}.bar{display:grid;grid-template-columns:7em 1fr;gap:6px;margin:4px 0;font-size:13px}.bar i{font-style:normal;display:flex;align-items:center;gap:4px}.bar b{display:block;height:14px;background:#4387e8}.form .pick{display:flex;gap:8px;font-size:15px}.form .pick input{width:auto;display:inline}.form input[type=checkbox]{display:inline}.msg{padding:24px;text-align:center;line-height:1.8}
+header{padding:6px 6px 6px max(8px,env(safe-area-inset-left))}#icons{display:flex;gap:4px}#icons[hidden],#menu[hidden]{display:none}#icons a,#icons button{width:46px;padding:4px 0;border:0;border-radius:8px;background:#4d4d4d;color:#fff;text-align:center;text-decoration:none;font-size:19px}small{display:block;font-size:10px}
+#menu{position:absolute;right:6px;top:100%;background:#363636;border-radius:8px;display:flex;flex-direction:column;box-shadow:0 4px 12px #0008}#menu>*{background:none;border:0;border-bottom:1px solid #666;border-radius:0;color:#fff;text-align:left;text-decoration:none;font-size:16px;padding:14px 20px}#title{padding:12px 4px}
+.day .head{padding:2px 6px;font-size:11px;grid-template-columns:auto 1fr 28%}.day .date{font-size:17px}.sum{font-size:17px;padding:9px 8px}.pics img{height:108px}#result{scroll-margin-top:70px}
+.size button{white-space:nowrap}
 </style></head><body>
-<header><button type="button" id="title">ラク釣記</button><label class="btn">バックアップを読み込む<input type="file" id="file"></label></header>
+<header><button type="button" id="title">マイ釣記</button><nav id="icons"><a href="#add">➕<small>追加</small></a><a href="#search">🔍<small>検索</small></a><a href="#graph">📊<small>グラフ</small></a><a href="#tide">🌊<small>潮汐</small></a><button type="button" id="gear">⚙️<small>設定</small></button></nav>
+<div id="menu" hidden><a href="#ports">基準港・釣り場</a><a href="#rename">一括修正</a><button type="button" id="save">データのバックアップ</button><label>データの復元<input type="file" id="file"></label></div></header>
 <main id="main"><p class="msg">読み込んでいます…</p></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
-<script src="tide.js"></script><script src="fit.js"></script><script src="model.js"></script><script src="add.js"></script><script src="weather.js"></script><script src="extra.js"></script><script src="app.js"></script></body></html>
+<script src="tide.js"></script><script src="fit.js"></script><script src="model.js"></script><script src="add.js"></script><script src="weather.js"></script><script src="extra.js"></script><script>
+document.getElementById('gear').onclick = () => document.getElementById('menu').hidden ^= 1;
+document.getElementById('save').onclick = () => { document.getElementById('menu').hidden = true; exportDb(); };
+</script><script src="app.js"></script></body></html>

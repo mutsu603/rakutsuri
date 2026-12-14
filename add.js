@@ -4,7 +4,28 @@ const val = (n, el = main) => $(`[name=${n}]`, el)?.value.trim() || '';
 const field = (label, name, attr = '') => `<label>${label}<input name="${name}" ${attr}></label>`;
 const ports = () => q('select json from ports').map(r => JSON.parse(r.json));
 const putPort = p => db.run('insert or replace into ports values(?,?)', [p.jp, JSON.stringify(p)]);
-const latlon = s => { const a = s.split(/[,、\s]+/).map(Number); return a.length === 2 && a[0] > 20 && a[0] < 46 && a[1] > 120 && a[1] < 155 ? a : null; };
+// 34:21 のような度分表記にも対応
+const latlon = s => { const a = String(s || '').replace(/：/g, ':').split(/[,、，\s]+/).filter(Boolean).map(x => x.split(/[:°度′'分]/).filter(Boolean).reduce((v, n, i) => v + Number(n) / 60 ** i, 0)); return a.length === 2 && a[0] > 20 && a[0] < 46 && a[1] > 120 && a[1] < 155 ? a : null; };
+// chowariの表を、読み取りできる並びに変換する
+function toRows(text, start) {
+  const L = text.split('\n').map(s => s.trim()), out = [];
+  let ym = start, i = 0;
+  while (i < L.length) {
+    const m = L[i++].match(/^(\d{1,2})月(\d{1,2})日/);
+    if (!m) continue;
+    if (!ym) { const now = new Date(), gap = +m[1] - 1 - now.getMonth(); ym = `${now.getFullYear() + (gap < -6 ? 1 : gap > 6 ? -1 : 0)}-${m[1].padStart(2, '0')}`; }
+    const g = [];
+    for (; i < L.length && /^(\d{1,2}:\d{2}|-?\d+cm)$/.test(L[i]); i++) {
+      const time = L[i].includes(':');
+      if (!g.length || g[g.length - 1].time !== time) g.push({time, v: []});
+      g[g.length - 1].v.push(L[i].replace('cm', ''));
+    }
+    if (g.length < 4) continue;
+    const pair = (a, none) => [a[0] ?? none, a[1] ?? none].join(' ');
+    out.push(`${m[2]} 月 中 ${pair(g[0].v, '--:--')} ${pair(g[1].v, '---')} ${pair(g[2].v, '--:--')} ${pair(g[3].v, '---')}`);
+  }
+  return out.length ? {text: out.join('\n'), start: ym} : {text, start};
+}
 const nearest = (lat, lon) => ports().map(p => [Math.hypot(p.lat - lat, (p.lon - lon) * Math.cos(lat * Math.PI / 180)), p.jp]).sort((a, b) => a[0] - b[0])[0]?.[1];
 function setup() {
   db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key); create table if not exists model(json text)');
@@ -12,9 +33,10 @@ function setup() {
 }
 const persist = () => store('readwrite', s => s.put(new Blob([db.export()]), 'backup'));
 function exportDb() {
-  const a = document.createElement('a');
+  if (!db || !confirm('データをバックアップしますか？')) return;
+  const a = document.createElement('a'), now = new Date();
   a.href = URL.createObjectURL(new Blob([db.export()]));
-  a.download = `ラク釣記_${new Date().toLocaleDateString('sv').replace(/-/g, '')}.bak`;
+  a.download = `マイ釣記_バックアップ_${now.toLocaleDateString('sv').replace(/-/g, '')}_${now.toTimeString().slice(0, 5).replace(':', '')}.bak`;
   a.click();
 }
 function datalist(id, col) {
@@ -223,7 +245,8 @@ function portPage() {
       const ref = list.find(x => x.jp === val('ref'));
       let note = '';
       if (kind.value === 'sub') {
-        const r = fitFromTable(ref, text, val('start'));
+        const t = toRows(text, val('start'));
+        const r = fitFromTable(ref, t.text, t.start);
         Object.assign(p, {z0: r.z0, approx: true, sub: {of: ref.id, dt: r.dt, ratio: r.ratio}}); note = r.note;
       } else {
         if (!val('z0')) throw Error('Z0を入力してください。');

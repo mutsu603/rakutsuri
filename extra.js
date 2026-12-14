@@ -17,6 +17,7 @@ function searchPage() {
     cond = {done: true};
     main.querySelectorAll('.form [name]').forEach(e => cond[e.name] = e.value.trim());
     showResult();
+    $('#result').scrollIntoView();
   };
   $('#clear').onclick = () => { cond = {}; searchPage(); };
   if (cond.done) showResult();
@@ -55,8 +56,8 @@ function graphPage() {
   $('#graph').onchange = e => { graph = +e.target.value; graphPage(); };
 }
 
-const FIELDS = [['gyosyu','魚種'],['tyoka_location','場所'],['lure','ルアー'],['shikake','仕掛け'],['esa','エサ'],['yobi7','その他1'],['yobi8','その他2'],['yobi9','その他3']];
-let target = 'gyosyu';
+const FIELDS = [['tyoka_location','釣り場'],['gyosyu','魚種'],['lure','ルアー'],['shikake','仕掛け'],['esa','エサ'],['yobi7','その他1'],['yobi8','その他2'],['yobi9','その他3']];
+let target = 'tyoka_location';
 function renamePage() {
   const list = q(`select ${target} v, count(*) n from tyoka where ifnull(${target},'')<>'' group by 1 order by 1`);
   main.innerHTML = `<div class="form"><label>項目<select id="target">${FIELDS.map(([c, l]) => `<option value="${c}" ${c === target ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -83,3 +84,30 @@ function renamePage() {
   };
 }
 addEventListener('click', e => { if (e.target.closest('a.hit')) searchY = scrollY; });
+
+// タイドグラフ（釣り場ごと、日付の前後移動）
+let tidePlace = '', tideDay = '';
+function tidePage() {
+  const list = [...new Set([...q("select tyoka_location n from tyoka where ifnull(tyoka_location,'')<>'' group by 1 order by count(*) desc"), ...q('select name n from places')].map(r => r.n))];
+  if (!list.length) return say('釣り場がまだ登録されていません。');
+  if (!list.includes(tidePlace)) tidePlace = list[0];
+  const today = new Date().toLocaleDateString('sv');
+  tideDay ||= today;
+  const place = q('select pos, port from places where name=?', [tidePlace])[0], all = ports();
+  const last = q('select tide_location t from tyoka where tyoka_location=? order by tyoka_date desc limit 1', [tidePlace])[0]?.t;
+  const model = modelPort(latlon(place?.pos));
+  const port = (place?.port === '@' ? model : all.find(p => p.jp === place?.port)) || model || all.find(p => p.jp === last) || all[0];
+  if (!port) return say('基準港がありません。設定で追加してください。');
+  const t0 = Date.parse(tideDay + 'T00:00:00+09:00'), series = TideLib.calcFor(port, all).series(t0);
+  const tide = Array.from({length: 24}, (_, h) => String(Math.max(-99, Math.round(series[1 + h * 12]))).padStart(3)).join('');
+  const ext = TideLib.findExtremes(series).filter(e => e.min >= 0 && e.min < 1440);
+  const clock = m => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+  main.innerHTML = `<div class="form"><label>釣り場<select id="tplace">${list.map(n => `<option ${n === tidePlace ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+    <div class="size"><button data-day="-1">‹ 前日</button><input type="date" id="tdate" value="${tideDay}"><button data-day="1">翌日 ›</button></div>
+    <p><b>${Moon.TIDE_NAME.ja[Moon.moonInfo(t0).key]}</b>${old(lunar(new Date(t0 + 43200000)))}<br><small>計算の元：${port.id === 'model' ? '潮汐モデル NAO.99Jb（国立天文台）の推計' : esc(port.jp)}</small></p>
+    ${chart(tide, tideDay === today ? [String(new Date().getHours()).padStart(2, '0')] : [], true)}
+    <dl>${ext.map(e => `<dt>${e.type === 'H' ? '満潮' : '干潮'}</dt><dd>${clock(e.min)}　${Math.round(e.h)}cm</dd>`).join('')}</dl></div>`;
+  $('#tplace').onchange = e => { tidePlace = e.target.value; tidePage(); };
+  $('#tdate').onchange = e => { if (e.target.value) { tideDay = e.target.value; tidePage(); } };
+  main.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { tideDay = new Date(Date.parse(tideDay) + b.dataset.day * 86400000).toISOString().slice(0, 10); tidePage(); });
+}
