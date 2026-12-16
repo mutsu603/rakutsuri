@@ -77,6 +77,8 @@ function renamePage() {
         db.run('update photos set place=? where place=?', [name, o]);
         db.run('insert or ignore into places select ?, pos, port from places where name=?', [name, o]);
         db.run('delete from places where name=?', [o]);
+        if (q('select name from watch where name=?', [o]).length) db.run('insert or ignore into watch values(?)', [name]);
+        db.run('delete from watch where name=?', [o]);
       }
     }
     db.run('commit');

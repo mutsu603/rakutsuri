@@ -28,7 +28,7 @@ function toRows(text, start) {
 }
 const nearest = (lat, lon) => ports().map(p => [Math.hypot(p.lat - lat, (p.lon - lon) * Math.cos(lat * Math.PI / 180)), p.jp]).sort((a, b) => a[0] - b[0])[0]?.[1];
 function setup() {
-  db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key); create table if not exists model(json text)');
+  db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key); create table if not exists model(json text); create table if not exists watch(name text primary key)');
   if (!q('select k from meta').length) { PORTS0.forEach(putPort); db.run("insert into meta values('ports')"); }
 }
 const persist = () => store('readwrite', s => s.put(new Blob([db.export()]), 'backup'));
@@ -214,7 +214,7 @@ function portPage() {
   const names = q("select distinct tyoka_location n from tyoka where ifnull(tyoka_location,'')<>'' order by 1").map(r => r.n);
   $('.form').insertAdjacentHTML('beforeend', `<hr><b>潮汐モデル（${getModel() ? '読み込み済み' : '未読み込み'}）</b>${field('tide_model.json を選ぶ', 'model', 'type="file" accept=".json" style="display:block"')}<hr><b>釣り場ごとの潮位</b>` + names.map((n, i) => {
     const p = q('select pos, port from places where name=?', [n])[0];
-    return `<fieldset data-place="${i}"><legend>${esc(n)}</legend>${field('座標（緯度, 経度）', 'ppos', `value="${esc(p?.pos)}"`)}<select><option value="">記録されたまま</option><option value="@" ${p?.port === '@' ? 'selected' : ''}>この釣り場の推計（モデル）</option>${list.map(x => `<option ${x.jp === p?.port ? 'selected' : ''}>${esc(x.jp)}</option>`).join('')}</select></fieldset>`;
+    return `<fieldset data-place="${i}"><legend>${esc(n)}</legend><label class="pick"><input type="checkbox" data-watch="${i}" ${q('select name from watch where name=?', [n]).length ? 'checked' : ''}>T-REX3に入れる</label>${field('座標（緯度, 経度）', 'ppos', `value="${esc(p?.pos)}"`)}<select><option value="">記録されたまま</option><option value="@" ${p?.port === '@' ? 'selected' : ''}>この釣り場の推計（モデル）</option>${list.map(x => `<option ${x.jp === p?.port ? 'selected' : ''}>${esc(x.jp)}</option>`).join('')}</select></fieldset>`;
   }).join(''));
   $('[name=model]').onchange = async e => {
     try {
@@ -225,7 +225,13 @@ function portPage() {
     } catch { alert('潮汐モデルのファイルを読めませんでした。'); }
   };
   main.querySelectorAll('[data-place]').forEach(box => box.onchange = async e => {
-    const n = names[box.dataset.place], sel = $('select', box), pos = val('ppos', box);
+    const n = names[box.dataset.place];
+    if (e.target.dataset.watch !== undefined) {
+      db.run(e.target.checked ? 'insert or ignore into watch values(?)' : 'delete from watch where name=?', [n]);
+      if (e.target.checked && !latlon(val('ppos', box))) alert('T-REX3で使うには、この釣り場の座標を入力してください。');
+      return persist();
+    }
+    const sel = $('select', box), pos = val('ppos', box);
     if (e.target !== sel && modelPort(latlon(pos))) sel.value = '@';
     if (sel.value === '@' && !modelPort(latlon(pos))) { alert('推計には、潮汐モデルの読み込みと、愛媛周辺の座標が必要です。'); sel.value = ''; }
     db.run('insert or replace into places values(?,?,?)', [n, pos, sel.value]);
