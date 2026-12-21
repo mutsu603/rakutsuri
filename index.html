@@ -27,7 +27,7 @@ header{padding:6px 6px 6px max(8px,env(safe-area-inset-left))}#icons{display:fle
 <div id="menu" hidden><a href="#ports">基準港・釣り場</a><a href="#rename">一括修正</a><button type="button" id="save">データのバックアップ</button><label>データの復元<input type="file" id="file"></label></div></header>
 <main id="main"><p class="msg">読み込んでいます…</p></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
-<script src="tide.js"></script><script src="fit.js"></script><script src="model.js"></script><script src="add.js"></script><script src="weather.js"></script><script src="extra.js"></script><script>
+<script src="tide.js"></script><script src="fit.js"></script><script src="model.js"></script><script src="add.js"></script><script src="weather.js"></script><script src="extra.js"></script><script src="sync.js"></script><script>
 document.getElementById('gear').onclick = () => document.getElementById('menu').hidden ^= 1;
 document.getElementById('save').onclick = () => { document.getElementById('menu').hidden = true; exportDb(); };
 </script><script src="app.js"></script></body></html>

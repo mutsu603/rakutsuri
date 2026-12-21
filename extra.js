@@ -79,6 +79,8 @@ function renamePage() {
         db.run('delete from places where name=?', [o]);
         if (q('select name from watch where name=?', [o]).length) db.run('insert or ignore into watch values(?)', [name]);
         db.run('delete from watch where name=?', [o]);
+        if (q('select name from fav where name=?', [o]).length) db.run('insert or ignore into fav values(?)', [name]);
+        db.run('delete from fav where name=?', [o]);
       }
     }
     db.run('commit');

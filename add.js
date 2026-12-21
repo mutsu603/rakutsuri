@@ -28,7 +28,7 @@ function toRows(text, start) {
 }
 const nearest = (lat, lon) => ports().map(p => [Math.hypot(p.lat - lat, (p.lon - lon) * Math.cos(lat * Math.PI / 180)), p.jp]).sort((a, b) => a[0] - b[0])[0]?.[1];
 function setup() {
-  db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key); create table if not exists model(json text); create table if not exists watch(name text primary key)');
+  db.run('create table if not exists ports(name text primary key, json text); create table if not exists places(name text primary key, pos text, port text); create table if not exists photos(id integer primary key, tyoka_date text, place text, image blob, thumb blob); create table if not exists meta(k text primary key); create table if not exists model(json text); create table if not exists watch(name text primary key); create table if not exists fav(name text primary key)');
   if (!q('select k from meta').length) { PORTS0.forEach(putPort); db.run("insert into meta values('ports')"); }
 }
 const persist = () => store('readwrite', s => s.put(new Blob([db.export()]), 'backup'));
@@ -40,7 +40,8 @@ function exportDb() {
   a.click();
 }
 function datalist(id, col) {
-  return `<datalist id="${id}">${q(`select ${col} v from tyoka where ifnull(${col},'')<>'' group by 1 order by count(*) desc`).map(r => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
+  const used = `select ${col} v from tyoka where ifnull(${col},'')<>'' group by 1 order by count(*) desc`;
+  return `<datalist id="${id}">${[...new Map([...q(used), ...(col === 'tyoka_location' ? q('select name v from places') : [])].map(r => [r.v, r])).values()].map(r => `<option value="${esc(r.v)}">`).join('')}</datalist>`;
 }
 const sizeRow = () => `<div class="size">${field('サイズ(cm)', 'size', 'inputmode="decimal"')}${field('数', 'count', 'type="number" min="1" value="1"')}</div>`;
 const fish = (time = '') => `<fieldset class="fish"><legend>魚の記録</legend>${field('時刻', 'time', `type="time" value="${time}"`)}${field('魚種', 'gyosyu', 'list="l-g"')}<div class="sizes">${sizeRow()}</div><button type="button" data-add="size">＋ サイズ</button>${field('ルアー', 'lure', 'list="l-l"')}${field('仕掛け', 'shikake', 'list="l-s"')}${field('エサ', 'esa', 'list="l-e"')}${field('その他1', 'y7', 'list="l-7"')}${field('その他2', 'y8', 'list="l-8"')}${field('その他3', 'y9', 'list="l-9"')}<label>メモ<textarea name="memo" rows="3"></textarea></label></fieldset>`;
@@ -211,10 +212,10 @@ function portPage() {
   <div data-k="sub">${field('表の最初の日の年月（表題と違う場合だけ）', 'start', 'type="month"')}${field('潮位表のテキストファイル', 'table', 'type="file" accept=".txt,text/plain" style="display:block"')}</div>
   <div data-k="sub full"><label>表の貼り付け<textarea name="text" rows="6"></textarea></label></div>
   <button id="addport">追加する</button></div>`;
-  const names = q("select distinct tyoka_location n from tyoka where ifnull(tyoka_location,'')<>'' order by 1").map(r => r.n);
+  const names = q("select tyoka_location n from tyoka where ifnull(tyoka_location,'')<>'' union select name from places order by 1").map(r => r.n);
   $('.form').insertAdjacentHTML('beforeend', `<hr><b>潮汐モデル（${getModel() ? '読み込み済み' : '未読み込み'}）</b>${field('tide_model.json を選ぶ', 'model', 'type="file" accept=".json" style="display:block"')}<hr><b>釣り場ごとの潮位</b>` + names.map((n, i) => {
     const p = q('select pos, port from places where name=?', [n])[0];
-    return `<fieldset data-place="${i}"><legend>${esc(n)}</legend><label class="pick"><input type="checkbox" data-watch="${i}" ${q('select name from watch where name=?', [n]).length ? 'checked' : ''}>T-REX3に入れる</label>${field('座標（緯度, 経度）', 'ppos', `value="${esc(p?.pos)}"`)}<select><option value="">記録されたまま</option><option value="@" ${p?.port === '@' ? 'selected' : ''}>この釣り場の推計（モデル）</option>${list.map(x => `<option ${x.jp === p?.port ? 'selected' : ''}>${esc(x.jp)}</option>`).join('')}</select></fieldset>`;
+    return `<fieldset data-place="${i}"><legend>${esc(n)}</legend><label class="pick"><input type="checkbox" data-watch="${i}" ${q('select name from watch where name=?', [n]).length ? 'checked' : ''}>T-REX3に入れる</label><label class="pick"><input type="checkbox" data-fav="${i}" ${q('select name from fav where name=?', [n]).length ? 'checked' : ''}>お気に入り（5件まで）</label>${q('select seq_no from tyoka where tyoka_location=?', [n]).length ? '' : `<button data-delspot="${esc(n)}">この釣り場を削除</button>`}${field('座標（緯度, 経度）', 'ppos', `value="${esc(p?.pos)}"`)}<select><option value="">記録されたまま</option><option value="@" ${p?.port === '@' ? 'selected' : ''}>この釣り場の推計（モデル）</option>${list.map(x => `<option ${x.jp === p?.port ? 'selected' : ''}>${esc(x.jp)}</option>`).join('')}</select></fieldset>`;
   }).join(''));
   $('[name=model]').onchange = async e => {
     try {
@@ -226,8 +227,20 @@ function portPage() {
   };
   main.querySelectorAll('[data-place]').forEach(box => box.onchange = async e => {
     const n = names[box.dataset.place];
+    if (e.target.dataset.fav !== undefined) {
+      if (e.target.checked && q('select name from fav').length >= 5) { e.target.checked = false; return alert('お気に入りは5件までです。'); }
+      db.run(e.target.checked ? 'insert or ignore into fav values(?)' : 'delete from fav where name=?', [n]);
+      if (e.target.checked) {
+        db.run('insert or ignore into watch values(?)', [n]); $('[data-watch]', box).checked = true;
+        db.run("insert or ignore into places values(?,?,'')", [n, val('ppos', box)]);
+        if (!latlon(val('ppos', box))) alert('T-REX3で使うには、この釣り場の座標を入力してください。');
+      }
+      return persist();
+    }
     if (e.target.dataset.watch !== undefined) {
+      if (!e.target.checked) { db.run('delete from fav where name=?', [n]); $('[data-fav]', box).checked = false; }
       db.run(e.target.checked ? 'insert or ignore into watch values(?)' : 'delete from watch where name=?', [n]);
+      db.run("insert or ignore into places values(?,?,'')", [n, val('ppos', box)]);
       if (e.target.checked && !latlon(val('ppos', box))) alert('T-REX3で使うには、この釣り場の座標を入力してください。');
       return persist();
     }
