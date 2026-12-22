@@ -1,8 +1,8 @@
 // T-REX3への反映（Google Apps Script 経由）。URLと合言葉はこの端末だけに保存する
 const cfg = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 
-function trexData() {
-  const all = ports().filter(p => p.id !== 'model'), out = [...all], places = [], skipped = [];
+function trexData(full = true) {
+  const all = ports().filter(p => p.id !== 'model'), out = full ? [...all] : [], places = [], skipped = [];
   const rows = q('select p.name, p.pos, p.port, f.name fav from places p join watch w on w.name=p.name left join fav f on f.name=p.name order by (select count(*) from tyoka t where t.tyoka_location=p.name) desc');
   for (const r of rows) {
     const at = latlon(r.pos);
@@ -37,14 +37,26 @@ async function sendTrex(button) {
   button.disabled = false;
 }
 
+const round = (k, v) => typeof v === 'number' ? Math.round(v * (k === 'lat' || k === 'lon' ? 1e5 : 100)) / (k === 'lat' || k === 'lon' ? 1e5 : 100) : v;
+
+async function copyTrex() {
+  const {data, skipped} = trexData(false);
+  if (!data.places.length) return alert('「T-REX3に入れる」にチェックした、座標のある釣り場がありません。');
+  const text = JSON.stringify(data, round);
+  try { await navigator.clipboard.writeText(text); }
+  catch { return prompt('自動コピーできませんでした。全選択してコピーしてください。', text); }
+  alert(`釣り場${data.places.length}件（${text.length}文字）をコピーしました。\n各アプリの設定画面で貼り付け、文字数が同じか確認してください。` + (skipped.length ? `\n座標がなく送れなかった釣り場：${skipped.join('、')}` : ''));
+}
+
 const basePortPage = portPage;
 portPage = function () {
   basePortPage();
-  $('.form').insertAdjacentHTML('afterbegin', `<fieldset><legend>T-REX3</legend>${field('Apps ScriptのURL', 'gasurl', `value="${esc(cfg('gasurl'))}"`)}${field('合言葉', 'gaskey', `type="password" value="${esc(cfg('gaskey'))}"`)}<button id="send">T-REX3に反映</button></fieldset>
+  $('.form').insertAdjacentHTML('afterbegin', `<fieldset><legend>T-REX3</legend>${field('Apps ScriptのURL', 'gasurl', `value="${esc(cfg('gasurl'))}"`)}${field('合言葉', 'gaskey', `type="password" value="${esc(cfg('gaskey'))}"`)}<button id="send">T-REX3に反映（Apps Script）</button><button id="copy">T-REX3用にコピー（貼り付け方式）</button></fieldset>
   <fieldset><legend>釣り場を追加</legend>${field('釣り場の名称', 'sname')}${field('座標（緯度, 経度）', 'spos', 'placeholder="33.388, 132.079"')}<button type="button" id="sgps">現在地を使う</button>
   <label>潮位の基準港<select name="sport">${getModel() ? '<option value="@">この釣り場の推計（モデル）</option>' : ''}<option value="">最寄りの港（T-REX3側で選ぶ）</option>${ports().map(p => `<option>${esc(p.jp)}</option>`).join('')}</select></label>
   <button id="addspot">釣り場を追加する</button></fieldset><hr>`);
   $('#send').onclick = e => sendTrex(e.target);
+  $('#copy').onclick = copyTrex;
   $('#sgps').onclick = () => navigator.geolocation.getCurrentPosition(g => $('[name=spos]').value = `${g.coords.latitude.toFixed(5)}, ${g.coords.longitude.toFixed(5)}`, () => alert('現在地を取得できませんでした。位置情報の許可を確認してください。'));
   $('#addspot').onclick = async () => {
     const name = val('sname'), pos = val('spos'), port = val('sport');
