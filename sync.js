@@ -13,7 +13,11 @@ function trexData(full = true) {
       if (m) { out.push({...m, id, name: id.toUpperCase(), jp: r.name, approx: true}); place.port = id; }
     } else if (r.port) {
       const port = all.find(p => p.jp === r.port);
-      if (port) place.port = port.id;
+      if (port) {
+        place.port = port.id;
+        // 貼り付け方式では、使う港と、補正港の基準港だけを添える（時計側の内蔵データと重なる分は上書き）
+        for (const p of [port, all.find(x => x.id === port.sub?.of)]) if (p && !out.some(o => o.id === p.id)) out.push(p);
+      }
     }
     places.push(place);
   }
