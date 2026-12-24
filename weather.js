@@ -8,6 +8,17 @@ async function getJson(url) {
   if (!r.ok) throw Error(r.status);
   return r.json();
 }
+// 海水温：釣り場が陸上で取れないときは、周辺の海上で最も近い地点の値を使う（約5km・10km・20km先まで）
+const AROUND = [[0, 0], ...[.05, .1, .2].flatMap(r => Array.from({length: 8}, (_, k) => [r * Math.sin(k * Math.PI / 4), r * Math.cos(k * Math.PI / 4)]))];
+async function seaTemps(at, from, to) {
+  const pts = AROUND.map(([dy, dx]) => [at[0] + dy, at[1] + dx / Math.cos(at[0] * Math.PI / 180)]);
+  const j = await getJson(`https://marine-api.open-meteo.com/v1/marine?latitude=${pts.map(p => p[0].toFixed(3))}&longitude=${pts.map(p => p[1].toFixed(3))}&timezone=Asia%2FTokyo&start_date=${from}&end_date=${to}&hourly=sea_surface_temperature`);
+  const list = Array.isArray(j) ? j : [j];
+  return (date, hour) => {
+    for (const x of list) { const v = x.hourly?.sea_surface_temperature?.[x.hourly.time.indexOf(`${date}T${String(hour).padStart(2, '0')}:00`)]; if (v != null) return v; }
+    return null;
+  };
+}
 async function fillWeather(d) {
   const date = `${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6)}`;
   const prev = new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10);
@@ -20,11 +31,11 @@ async function fillWeather(d) {
     if (!at) continue;
     const where = `latitude=${at[0]}&longitude=${at[1]}&timezone=Asia%2FTokyo`;
     const w = cache[where] ||= await getJson(`${host}?${where}&start_date=${prev}&end_date=${date}&wind_speed_unit=ms&hourly=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,pressure_msl&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_direction_10m_dominant`);
-    const sea = cache['s' + where] ||= await getJson(`https://marine-api.open-meteo.com/v1/marine?${where}&start_date=${date}&end_date=${date}&hourly=sea_surface_temperature`).catch(() => ({}));
+    const sea = cache['s' + where] ||= await seaTemps(at, date, date).catch(() => () => null);
     const hour = +r.tyoka_tm.slice(0, 2), h = w.hourly, i = 24 + hour;
     if (h.temperature_2m[i] == null) throw Error('no data');
     db.run('update tyoka set kion=?, husoku=?, kazamuki=?, kaimen_kiatsu=?, yobi1=?, yobi18=? where seq_no=?',
-      [fix1(h.temperature_2m[i]), fix1(h.wind_speed_10m[i]), dirName(h.wind_direction_10m[i]), fix1(h.pressure_msl[i]), sky(h.weather_code[i]), fix1(sea.hourly?.sea_surface_temperature[hour]), r.seq_no]);
+      [fix1(h.temperature_2m[i]), fix1(h.wind_speed_10m[i]), dirName(h.wind_direction_10m[i]), fix1(h.pressure_msl[i]), sky(h.weather_code[i]), fix1(sea(date, hour)), r.seq_no]);
     const wind = h.wind_speed_10m.slice(24).reduce((a, b) => a + b, 0) / 24;
     db.run('update dairy set kion_max=?, kion_min=?, husoku=?, kazamuki=?, zenjitsu_kosuiryo=? where tyoka_date=? and kion_max is null',
       [fix1(w.daily.temperature_2m_max[1]), fix1(w.daily.temperature_2m_min[1]), fix1(wind), dirName(w.daily.wind_direction_10m_dominant[1]), fix1(w.daily.precipitation_sum[0]), d]);

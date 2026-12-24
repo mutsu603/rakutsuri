@@ -57,15 +57,16 @@ const range = a => { const n = a.map(parseFloat).filter(Number.isFinite); if (!n
 function list() {
   const days = q('select distinct tyoka_date d from tyoka order by d desc');
   main.innerHTML = days.slice(0, shown).map(({d}) => {
-    const rows = q('select tyoka_date,tide_location,kion,husoku,kazamuki,tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
+    const rows = q('select tyoka_date,tide_location,kion,husoku,kazamuki,tyoka_tm,tyoka_location,gyosyu,fish_count,pic_image_sub,tide_value,tide_kbn,yobi5,yobi18 from tyoka where tyoka_date=? order by tyoka_tm', [d]);
     const w = q('select * from dairy where tyoka_date=?', [d])[0] || {};
     const places = {};
     const temp = range(rows.map(r => r.kion)) || range([w.kion_min, w.kion_max]);
+    const sst = range(rows.map(r => r.yobi18));
     const wind = range(rows.map(r => r.husoku)) || range([w.husoku]);
     const dirs = [...new Set(rows.map(r => (r.kazamuki || '').replace(/\s*[)\]]$/, '')).filter(Boolean))].join('・') || w.kazamuki;
     rows.forEach(r => { const p = places[r.tyoka_location || '場所未設定'] ||= {}; const f = r.gyosyu || '魚種未設定'; p[f] = (p[f] || 0) + (r.fish_count || 0); });
     return `<a class="day" href="#${d}"><div class="head"><div class="date">${ymd(d)}</div>
-      <div ${temp ? '' : 'hidden'}><div class="t">気温 ${temp}℃</div><div class="w">風 ${esc(dirs)} ${wind}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div></div>
+      <div ${temp ? '' : 'hidden'}><div class="t">気温 ${temp}℃</div><div class="w">風 ${esc(dirs)} ${wind}m/s</div><div class="r">前日雨 ${esc(w.zenjitsu_kosuiryo || '--')}mm</div>${sst ? `<div class="r">海水温 ${sst}℃</div>` : ''}</div>
       <div><div class="r">${esc(rows[0].tide_kbn)}${old(rows[0].yobi5)}</div>${chart(tideOf(rows[0]).tide, rows.map(r => r.tyoka_tm))}</div></div>
       ${Object.entries(places).map(([p, f]) => `<div class="sum">${esc(p)}：${Object.entries(f).map(([n, c]) => `${esc(n)} ${c}`).join('、')}</div>`).join('')}
       <div class="pics">${rows.map(r => img(r.pic_image_sub)).join('')}${q('select thumb from photos where tyoka_date=?', [d]).map(x => img(x.thumb)).join('')}</div></a>`;
