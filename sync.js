@@ -145,10 +145,11 @@ async function importFishLog(text) {
 }
 
 function parseFishLog(text) {
-  return [...text.replace(/[，、]/g, ',').matchAll(/FL,(\d{13}),([^,\n]+),(\d+),(-?[\d.]*),(-?[\d.]*)/g)].map(m => ({time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null}));
+  // 全角や、区切りの前後の空白・改行があっても読めるようにする
+  return [...text.normalize('NFKC').replace(/、/g, ',').matchAll(/FL\s*,\s*(\d{13})\s*,\s*([^,\n]+?)\s*,\s*(\d+)\s*,\s*(-?[\d.]*)\s*,\s*(-?[\d.]*)/g)].map(m => ({time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null}));
 }
 function fishLogPage() {
-  main.innerHTML = '<div class="form"><label class="btn" style="display:inline-block">読み取る<input type="file" id="flcam" accept="image/*" capture="environment" style="display:none"></label><label>読み取った釣果データ（貼り付けも可）<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
+  main.innerHTML = '<div class="form"><label class="btn" style="display:inline-block">QRコードを撮影して読み取る<input type="file" id="flcam" accept="image/*" capture="environment" style="display:none"></label><label>読み取った釣果データ（貼り付けも可）<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
   $('#flcam').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
