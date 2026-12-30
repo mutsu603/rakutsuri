@@ -89,16 +89,21 @@ async function importFishLog(text) {
   const dates = new Set(), links = [], touched = new Set();
   let added = 0, dup = 0, noPlace = 0;
   db.run('create table if not exists fishlog(id integer primary key)');
+  db.run('create table if not exists fishlog2(k text primary key)');
   db.run('begin');
   try {
     for (const c of [...data.list].sort((a, b) => a.time - b.time)) {
-      if (q('select id from fishlog where id=?', [c.time]).length) { dup++; continue; }
       const iso = new Date(c.time + 9 * 3600000).toISOString(), date = iso.slice(0, 10), d = date.replace(/-/g, '');
       const t = iso.slice(11, 16).replace(':', ''), at = c.lat == null ? null : [c.lat, c.lon];
       // 5km以内で一番近い登録済みの釣り場。なければ場所は未設定
       const near = at && places.map(p => ({...p, km: km(at, p.at)})).filter(p => p.km <= 5).sort((a, b) => a.km - b.km)[0];
       if (!near) noPlace++;
       const place = near?.name || '', size = String(c.size);
+      // 時刻・魚種・サイズ・座標がすべて同じものだけを取込済みとする
+      const uid = [c.time, c.species, size, at ? at[0].toFixed(5) : '', at ? at[1].toFixed(5) : ''].join('|');
+      const line = `${hm(t)} ${size}cm ` + (at ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : '座標なし');
+      // 以前の版で取り込んだ記録は、メモの内容で判別する
+      if (q('select k from fishlog2 where k=?', [uid]).length || (q('select id from fishlog where id=?', [c.time]).length && q('select seq_no from tyoka where tyoka_date=? and gyosyu=? and instr(memo,?)>0', [d, c.species, line]).length)) { dup++; continue; }
       // 同じ日・時間帯（1時間）・魚種・場所は1件にまとめる。時刻は最初に釣れた時間
       const key = ['fl', d, t.slice(0, 2), c.species, place].join('|');
       const note = `${hm(t)} ${size}cm ` + (at ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : '座標なし');
@@ -125,7 +130,8 @@ async function importFishLog(text) {
         db.run(`insert into tyoka(${Object.keys(o)}) values(${Object.keys(o).map(() => '?')})`, Object.values(o));
         if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, tideName]);
       }
-      db.run('insert into fishlog values(?)', [c.time]);
+      db.run('insert or ignore into fishlog values(?)', [c.time]);
+      db.run('insert into fishlog2 values(?)', [uid]);
       if (at) links.push(`<a href="https://www.google.com/maps?q=${+c.lat},${+c.lon}" target="_blank" rel="noopener">${ymd(d)} ${hm(t)} ${esc(c.species)}（地図）</a>`);
       dates.add(d); added++;
     }
@@ -139,10 +145,10 @@ async function importFishLog(text) {
 }
 
 function parseFishLog(text) {
-  return [...text.matchAll(/FL,(\d{13}),([^,\n]+),(\d+),(-?[\d.]*),(-?[\d.]*)/g)].map(m => ({time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null}));
+  return [...text.replace(/[，、]/g, ',').matchAll(/FL,(\d{13}),([^,\n]+),(\d+),(-?[\d.]*),(-?[\d.]*)/g)].map(m => ({time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null}));
 }
 function fishLogPage() {
-  main.innerHTML = '<div class="form"><label class="btn">QRコードを撮影して読み取る<input type="file" id="flcam" accept="image/*" capture="environment"></label><label>読み取った釣果データ（貼り付けも可）<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
+  main.innerHTML = '<div class="form"><label class="btn" style="display:inline-block">読み取る<input type="file" id="flcam" accept="image/*" capture="environment" style="display:none"></label><label>読み取った釣果データ（貼り付けも可）<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
   $('#flcam').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;

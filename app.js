@@ -90,7 +90,7 @@ function detail(d) {
       <div><div class="t">気温 ${esc(r.kion)}℃ ${esc(r.yobi1)}</div><div class="r">潮位 ${parseInt(tideOf(r).tide.substr(+r.tyoka_tm.slice(0,2) * 3, 3), 10)}cm${r.yobi18 ? '　海水温 ' + esc(r.yobi18) + '℃' : ''}</div><div class="w">風 ${esc(r.kazamuki)} ${esc(r.husoku)}m/s</div></div></div>
       ${a.flatMap(x => [x.pic_image, x.blob1, x.blob2, x.blob3]).map(img).join('')}
       <dl>${[['魚種',r.gyosyu],['サイズ・数',a.map(x => `${x.fish_size ? x.fish_size + 'cm' : 'サイズ未入力'} × ${x.fish_count}`).join('、')],['ルアー',r.lure],['仕掛け',r.shikake],['エサ',r.esa],['その他1',r.yobi7],['その他2',r.yobi8],['その他3',r.yobi9],['メモ',r.memo],['海面気圧',r.kaimen_kiatsu && r.kaimen_kiatsu+'hPa']]
-        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${esc(x[1])}</dd>`).join('')}</dl><p class="acts"><button data-edit="${a.map(x => x.seq_no)}">編集</button> <button data-del="${a.map(x => x.seq_no)}">この記録を削除</button></p></section>`; }).join('') +
+        .filter(x => x[1]).map(x => `<dt>${x[0]}</dt><dd>${x[0] === 'メモ' ? mapLinks(esc(x[1])) : esc(x[1])}</dd>`).join('')}</dl><p class="acts"><button data-edit="${a.map(x => x.seq_no)}">編集</button> <button data-del="${a.map(x => x.seq_no)}">この記録を削除</button></p></section>`; }).join('') +
     (rows.some(r => r.yobi20 === 'new' && !r.kion) ? `<button class="more" data-wx="${d}">気象データを取得</button>` : '') +
     '<p class="msg"><a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></p>';
 }
@@ -142,3 +142,8 @@ history.scrollRestoration = 'manual';
   } catch { say('起動できませんでした。通信できる状態で開き直してください。'); }
 })();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+// メモ内の「緯度, 経度」を地図へのリンクにする
+function mapLinks(html) {
+  return html.replace(/(-?\d{1,2}\.\d{4,}),\s*(-?\d{1,3}\.\d{4,})/g, '<a href="https://www.google.com/maps?q=$1,$2" target="_blank" rel="noopener">$1, $2（地図）</a>').replace(/\n/g, '<br>');
+}
