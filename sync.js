@@ -82,9 +82,8 @@ addEventListener('click', async e => {
 
 // My FishLog（時計）の釣果を取り込む。同じ記録は yobi19 で判別して二重登録しない
 async function importFishLog(text) {
-  let data;
-  try { data = JSON.parse(text); } catch {}
-  if (data?.app !== 'MyFishLog' || !Array.isArray(data.list)) return alert('データを読めません。全体をコピーできているか確認してください。');
+  const data = {list: parseFishLog(text)};
+  if (!data.list.length) return alert('釣果データを読めません。QRコードの内容を確認してください。');
   const places = q('select name, pos, port from places').map(p => ({...p, at: latlon(p.pos)})).filter(p => p.at);
   const km = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111;
   const dates = new Set(), links = [], touched = new Set();
@@ -139,7 +138,21 @@ async function importFishLog(text) {
   alert(`${added}件を取り込みました（取込済み ${dup}件、場所未設定 ${noPlace}件）。` + (failed ? '\n一部の気象データは取得できませんでした。' : ''));
 }
 
+function parseFishLog(text) {
+  return [...text.matchAll(/FL,(\d{13}),([^,\n]+),(\d+),(-?[\d.]*),(-?[\d.]*)/g)].map(m => ({time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null}));
+}
 function fishLogPage() {
-  main.innerHTML = '<div class="form"><label>コピーした釣果データを貼り付け<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
+  main.innerHTML = '<div class="form"><label class="btn">QRコードを撮影して読み取る<input type="file" id="flcam" accept="image/*" capture="environment"></label><label>読み取った釣果データ（貼り付けも可）<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
+  $('#flcam').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const codes = await new BarcodeDetector({formats: ['qr_code']}).detect(await createImageBitmap(file));
+      if (!codes.length) throw Error();
+      $('#fltext').value += codes[0].rawValue + '\n';
+      alert(`読み取りました（合計${parseFishLog($('#fltext').value).length}件）。`);
+    } catch { alert('読み取れませんでした。撮り直すか、スマホのカメラで読んだ内容を貼り付けてください。'); }
+    e.target.value = '';
+  };
   $('#flimport').onclick = () => importFishLog($('#fltext').value.trim());
 }
