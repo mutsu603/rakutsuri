@@ -88,8 +88,6 @@ async function importFishLog(text) {
   const km = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111;
   const dates = new Set(), links = [], touched = new Set();
   let added = 0, dup = 0, noPlace = 0;
-  db.run('create table if not exists fishlog(id integer primary key)');
-  db.run('create table if not exists fishlog2(k text primary key)');
   db.run('begin');
   try {
     for (const c of [...data.list].sort((a, b) => a.time - b.time)) {
@@ -97,16 +95,17 @@ async function importFishLog(text) {
       const t = iso.slice(11, 16).replace(':', ''), at = c.lat == null ? null : [c.lat, c.lon];
       // 5km以内で一番近い登録済みの釣り場。なければ場所は未設定
       const near = at && places.map(p => ({...p, km: km(at, p.at)})).filter(p => p.km <= 5).sort((a, b) => a.km - b.km)[0];
-      if (!near) noPlace++;
       const place = near?.name || '', size = String(c.size);
-      // 時刻・魚種・サイズ・座標がすべて同じものだけを取込済みとする
-      const uid = [c.time, c.species, size, at ? at[0].toFixed(5) : '', at ? at[1].toFixed(5) : ''].join('|');
-      const line = `${hm(t)} ${size}cm ` + (at ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : '座標なし');
-      // 以前の版で取り込んだ記録は、メモの内容で判別する
-      if (q('select k from fishlog2 where k=?', [uid]).length || (q('select id from fishlog where id=?', [c.time]).length && q('select seq_no from tyoka where tyoka_date=? and gyosyu=? and instr(memo,?)>0', [d, c.species, line]).length)) { dup++; continue; }
+      // 今ある記録のメモに同じ行があれば取込済み。削除した記録は、もう一度取り込める
+      const coords = at ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : '座標なし';
+      const line = `${hm(t)}:${iso.slice(17, 19)} ${size}cm ${coords}`;
+      const has = text => q('select seq_no from tyoka where tyoka_date=? and gyosyu=? and instr(memo,?)>0', [d, c.species, text]).length;
+      // 秒がないメモは以前の版で取り込んだもの
+      if (has(line) || has(`${hm(t)} ${size}cm ${coords}`)) { dup++; continue; }
+      if (!near) noPlace++;
       // 同じ日・時間帯（1時間）・魚種・場所は1件にまとめる。時刻は最初に釣れた時間
       const key = ['fl', d, t.slice(0, 2), c.species, place].join('|');
-      const note = `${hm(t)} ${size}cm ` + (at ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : '座標なし');
+      const note = line;
       const group = q('select * from tyoka where yobi19=? order by seq_no', [key]);
       if (group.length) {
         const same = group.find(r => String(r.fish_size) === size);
@@ -130,8 +129,6 @@ async function importFishLog(text) {
         db.run(`insert into tyoka(${Object.keys(o)}) values(${Object.keys(o).map(() => '?')})`, Object.values(o));
         if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, tideName]);
       }
-      db.run('insert or ignore into fishlog values(?)', [c.time]);
-      db.run('insert into fishlog2 values(?)', [uid]);
       if (at) links.push(`<a href="https://www.google.com/maps?q=${+c.lat},${+c.lon}" target="_blank" rel="noopener">${ymd(d)} ${hm(t)} ${esc(c.species)}（地図）</a>`);
       dates.add(d); added++;
     }
