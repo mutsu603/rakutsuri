@@ -104,7 +104,7 @@ function render() {
   editing = null;
   document.getElementById('icons').hidden = !!d && d !== 'tide';
   document.getElementById('menu').hidden = true;
-  const extra = {tide: ['', tidePage], search: ['検索', searchPage], graph: ['グラフ', graphPage], rename: ['一括修正', renamePage]}[d];
+  const extra = {tide: ['', tidePage], search: ['検索', searchPage], graph: ['グラフ', graphPage], rename: ['一括修正', renamePage], fishlog: ['My FishLog', fishLogPage]}[d];
   if (extra) { document.getElementById('title').textContent = extra[0] ? '‹ 戻る　' + extra[0] : '‹ 戻る'; extra[1](); return scrollTo(0, d === 'search' ? searchY : 0); }
   if (d === 'add' || d === 'ports') { document.getElementById('title').textContent = '‹ 戻る　' + (d === 'add' ? '新規登録' : '基準港'); scrollTo(0, 0); return d === 'add' ? addForm() : portPage(); }
   document.getElementById('title').classList.toggle('back', !!d);

@@ -79,3 +79,67 @@ addEventListener('click', async e => {
   for (const t of ['places', 'watch', 'fav']) db.run(`delete from ${t} where name=?`, [n]);
   await persist(); portPage();
 });
+
+// My FishLog（時計）の釣果を取り込む。同じ記録は yobi19 で判別して二重登録しない
+async function importFishLog(text) {
+  let data;
+  try { data = JSON.parse(text); } catch {}
+  if (data?.app !== 'MyFishLog' || !Array.isArray(data.list)) return alert('データを読めません。全体をコピーできているか確認してください。');
+  const places = q('select name, pos, port from places').map(p => ({...p, at: latlon(p.pos)})).filter(p => p.at);
+  const km = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111;
+  const dates = new Set(), links = [], touched = new Set();
+  let added = 0, dup = 0, noPlace = 0;
+  db.run('create table if not exists fishlog(id integer primary key)');
+  db.run('begin');
+  try {
+    for (const c of [...data.list].sort((a, b) => a.time - b.time)) {
+      if (q('select id from fishlog where id=?', [c.time]).length) { dup++; continue; }
+      const iso = new Date(c.time + 9 * 3600000).toISOString(), date = iso.slice(0, 10), d = date.replace(/-/g, '');
+      const t = iso.slice(11, 16).replace(':', ''), at = c.lat == null ? null : [c.lat, c.lon];
+      // 5km以内で一番近い登録済みの釣り場。なければ場所は未設定
+      const near = at && places.map(p => ({...p, km: km(at, p.at)})).filter(p => p.km <= 5).sort((a, b) => a.km - b.km)[0];
+      if (!near) noPlace++;
+      const place = near?.name || '', size = String(c.size);
+      // 同じ日・時間帯（1時間）・魚種・場所は1件にまとめる。時刻は最初に釣れた時間
+      const key = ['fl', d, t.slice(0, 2), c.species, place].join('|');
+      const note = `${hm(t)} ${size}cm ` + (at ? `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}` : '座標なし');
+      const group = q('select * from tyoka where yobi19=? order by seq_no', [key]);
+      if (group.length) {
+        const same = group.find(r => String(r.fish_size) === size);
+        if (same) db.run('update tyoka set fish_count=fish_count+1 where seq_no=?', [same.seq_no]);
+        else {
+          const o = {...group[0], fish_size: size, fish_count: 1, memo: ''};
+          delete o.seq_no;
+          for (const k of Object.keys(o)) if (/^(pic_|chart_|blob)/.test(k)) delete o[k];
+          db.run(`insert into tyoka(${Object.keys(o)}) values(${Object.keys(o).map(() => '?')})`, Object.values(o));
+        }
+        db.run("update tyoka set memo=coalesce(memo,'') || ? where seq_no=?", ['\n' + note, group[0].seq_no]);
+      } else {
+        let setName = near?.port || (at ? nearest(...at) : '松山'), port = setName === '@' ? modelPort(near.at) : ports().find(p => p.jp === setName);
+        if (!port) { setName = nearest(...(at || [33.85, 132.71])); port = ports().find(p => p.jp === setName); }
+        const start = Date.parse(date + 'T00:00:00+09:00'), series = TideLib.calcFor(port, ports()).series(start);
+        const hours = Array.from({length: 24}, (_, h) => Math.max(-99, Math.round(series[1 + h * 12])));
+        const tide = hours.map(v => String(v).padStart(3)).join(''), kbn = Moon.TIDE_NAME.ja[Moon.moonInfo(start).key], old = lunar(new Date(start + 43200000));
+        const tideName = setName === '@' ? '推計' : setName;
+        const o = {tyoka_date: d, tyoka_tm: t, tyoka_location: place, tide_location: tideName, tide_value: tide, tide_kbn: kbn, yobi5: old, yobi4: String(hours[+t.slice(0, 2)]),
+          gyosyu: c.species, fish_size: size, fish_count: 1, memo: note, yobi19: key, rank: 0, yobi20: 'new'};
+        db.run(`insert into tyoka(${Object.keys(o)}) values(${Object.keys(o).map(() => '?')})`, Object.values(o));
+        if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, tideName]);
+      }
+      db.run('insert into fishlog values(?)', [c.time]);
+      if (at) links.push(`<a href="https://www.google.com/maps?q=${+c.lat},${+c.lon}" target="_blank" rel="noopener">${ymd(d)} ${hm(t)} ${esc(c.species)}（地図）</a>`);
+      dates.add(d); added++;
+    }
+    db.run('commit');
+  } catch (e) { db.run('rollback'); return alert('取り込めませんでした：' + e.message); }
+  let failed = false;
+  for (const d of dates) await fillWeather(d).catch(() => failed = true);
+  await persist();
+  $('#flresult').innerHTML = links.join('<br>');
+  alert(`${added}件を取り込みました（取込済み ${dup}件、場所未設定 ${noPlace}件）。` + (failed ? '\n一部の気象データは取得できませんでした。' : ''));
+}
+
+function fishLogPage() {
+  main.innerHTML = '<div class="form"><label>コピーした釣果データを貼り付け<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
+  $('#flimport').onclick = () => importFishLog($('#fltext').value.trim());
+}
