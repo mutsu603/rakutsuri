@@ -88,6 +88,11 @@ async function importFishLog(text) {
   const km = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111;
   const dates = new Set(), links = [], touched = new Set();
   let added = 0, dup = 0, noPlace = 0;
+  db.run('create table if not exists fishlog3(uid text primary key, grp text, time integer, coords text, size text)');
+  const groups = new Map(); // yobi19 -> 魚種
+  // 削除された記録の控えは先に消し、もう一度取り込めるようにする
+  db.run('delete from fishlog3 where grp not in (select yobi19 from tyoka where yobi19 is not null)');
+  const put = (uid, grp, c, coords) => db.run('insert or replace into fishlog3 values(?,?,?,?,?)', [uid, grp, c.time, coords, String(c.size)]);
   db.run('begin');
   try {
     for (const c of [...data.list].sort((a, b) => a.time - b.time)) {
@@ -101,7 +106,12 @@ async function importFishLog(text) {
       const line = `${hm(t)}:${iso.slice(17, 19)} ${size}cm ${coords}`;
       const has = text => q('select seq_no from tyoka where tyoka_date=? and gyosyu=? and instr(memo,?)>0', [d, c.species, text]).length;
       // 秒がないメモは以前の版で取り込んだもの
-      if (has(line) || has(`${hm(t)} ${size}cm ${coords}`)) { dup++; continue; }
+      const uid = [c.time, c.species, size, coords].join('|');
+      // 取込済み：控えがあり、その記録が残っているもの
+      const seen = q('select grp from fishlog3 where instr(uid,?)=1 and grp in (select yobi19 from tyoka)', [[c.time, c.species, size, ''].join('|')])[0];
+      if (seen) { dup++; groups.set(seen.grp, c.species); continue; }
+      const old = q('select yobi19 from tyoka where tyoka_date=? and gyosyu=? and (instr(memo,?)>0 or instr(memo,?)>0)', [d, c.species, `${hm(t)}:${iso.slice(17, 19)} ${size}cm `, `${hm(t)} ${size}cm ${coords}`])[0];
+      if (old) { dup++; put(uid, old.yobi19, c, coords); groups.set(old.yobi19, c.species); continue; }
       if (!near) noPlace++;
       // 同じ日・時間帯（1時間）・魚種・場所は1件にまとめる。時刻は最初に釣れた時間
       const key = ['fl', d, t.slice(0, 2), c.species, place].join('|');
@@ -129,8 +139,22 @@ async function importFishLog(text) {
         db.run(`insert into tyoka(${Object.keys(o)}) values(${Object.keys(o).map(() => '?')})`, Object.values(o));
         if (!q('select seq_no from dairy where tyoka_date=?', [d]).length) db.run('insert into dairy(tyoka_date,tide_value,tide_kbn,yobi5,tide_location) values(?,?,?,?,?)', [d, tide, kbn, old, tideName]);
       }
+      put(uid, key, c, coords);
+      groups.set(key, c.species);
       if (at) links.push(`<a href="https://www.google.com/maps?q=${+c.lat},${+c.lon}" target="_blank" rel="noopener">${ymd(d)} ${hm(t)} ${esc(c.species)}（地図）</a>`);
       dates.add(d); added++;
+    }
+    // 複数匹は「魚種×数 最初の時刻 最初の座標」の1行、1匹は従来どおり
+    for (const [grp, species] of groups) {
+      const rows = q('select seq_no, fish_count, memo from tyoka where yobi19=? order by seq_no', [grp]);
+      const first = q('select * from fishlog3 where grp=? order by time limit 1', [grp])[0];
+      if (!rows.length || !first) continue;
+      const n = rows.reduce((sum, r) => sum + Number(r.fish_count || 0), 0);
+      const time = new Date(first.time + 9 * 3600000).toISOString().slice(11, 19);
+      const text = n > 1 ? `${species}×${n} ${time.slice(0, 5)} ${first.coords}` : `${time} ${first.size}cm ${first.coords}`;
+      // 自動で入れた行だけを置き換え、手で書いたメモは残す
+      const other = String(rows[0].memo || '').split('\n').filter(l => l && !/^(\d\d:\d\d(:\d\d)? \d+cm |.+×\d+ \d\d:\d\d )/.test(l));
+      db.run('update tyoka set memo=? where seq_no=?', [[text, ...other].join('\n'), rows[0].seq_no]);
     }
     db.run('commit');
   } catch (e) { db.run('rollback'); return alert('取り込めませんでした：' + e.message); }
@@ -143,7 +167,12 @@ async function importFishLog(text) {
 
 function parseFishLog(text) {
   // 全角や、区切りの前後の空白・改行があっても読めるようにする
-  return [...text.normalize('NFKC').replace(/、/g, ',').matchAll(/FL\s*,\s*(\d{13})\s*,\s*([^,\n]+?)\s*,\s*(\d+)\s*,\s*(-?[\d.]*)\s*,\s*(-?[\d.]*)/g)].map(m => ({time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null}));
+  // 末尾の「+時間差;時間差」は、同じ魚種・サイズの2匹目以降
+  const re = /FL\s*,\s*(\d{13})\s*,\s*([^,\n]+?)\s*,\s*(\d+)\s*,\s*(-?[\d.]*)\s*,\s*(-?[\d.]*)(?:\s*,\s*\+([0-9a-z;]+))?/g;
+  return [...text.normalize('NFKC').replace(/、/g, ',').matchAll(re)].flatMap(m => {
+    const first = {time: +m[1], species: m[2], size: +m[3], lat: m[4] ? +m[4] : null, lon: m[5] ? +m[5] : null};
+    return [first, ...(m[6] || '').split(';').filter(Boolean).map(d => ({...first, time: first.time + parseInt(d, 36)}))];
+  });
 }
 function fishLogPage() {
   main.innerHTML = '<div class="form"><label class="btn" style="display:inline-block">QRコードを撮影して読み取る<input type="file" id="flcam" accept="image/*" capture="environment" style="display:none"></label><label>読み取った釣果データ（貼り付けも可）<textarea id="fltext" rows="6"></textarea></label><button type="button" id="flimport">取り込む</button><div id="flresult"></div></div>';
