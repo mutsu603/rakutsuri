@@ -1,7 +1,13 @@
 // 気象データの自動取得（Open-Meteo）。送るのは座標と日付だけ
+// 気象モデルの切り替え（ここを書き換えて、GitHubに登録し直す）
+//   'best_match'    … 自動（従来どおり。過去分はERA5）
+//   'jma_seamless'  … 気象庁
+//   'ecmwf_ifs025'  … ECMWF
+// 気象庁・ECMWFは、取れない日や項目があれば自動の値で補う
+const WX_MODEL = 'best_match'
 const DIRS = ['北','北北東','北東','東北東','東','東南東','南東','南南東','南','南南西','南西','西南西','西','西北西','北西','北北西'];
 const dirName = deg => DIRS[Math.round(deg / 22.5) % 16];
-const sky = c => c >= 95 ? '雷電' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? '雪' : c >= 51 ? '雨' : c >= 3 ? '曇' : '晴れ';
+const sky = c => c == null ? '' : c >= 95 ? '雷電' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? '雪' : c >= 51 ? '雨' : c >= 3 ? '曇' : '晴れ';
 const fix1 = v => v == null ? '' : v.toFixed(1);
 async function getJson(url) {
   const r = await fetch(url, {signal: AbortSignal.timeout(10000)});
@@ -19,10 +25,22 @@ async function seaTemps(at, from, to) {
     return null;
   };
 }
+// 指定のモデルで取得し、取れなければ自動（従来の取得方法）で補う
+async function getWx(where, date, prev, recent) {
+  const vars = `&start_date=${prev}&end_date=${date}&wind_speed_unit=ms&hourly=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,pressure_msl&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_direction_10m_dominant`;
+  const auto = `${recent ? 'https://api.open-meteo.com/v1/forecast' : 'https://archive-api.open-meteo.com/v1/archive'}?${where}${vars}`;
+  if (WX_MODEL === 'best_match') return getJson(auto);
+  try {
+    const host = recent ? 'https://api.open-meteo.com/v1/forecast' : 'https://historical-forecast-api.open-meteo.com/v1/forecast';
+    const w = await getJson(`${host}?${where}${vars}&models=${WX_MODEL}&cell_selection=sea`);
+    if (w.hourly.temperature_2m.slice(24).some(v => v != null)) return w;
+  } catch {}
+  return getJson(auto);
+}
 async function fillWeather(d) {
   const date = `${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6)}`;
   const prev = new Date(Date.parse(date) - 86400000).toISOString().slice(0, 10);
-  const host = Date.now() - Date.parse(date) < 80 * 86400000 ? 'https://api.open-meteo.com/v1/forecast' : 'https://archive-api.open-meteo.com/v1/archive';
+  const recent = Date.now() - Date.parse(date) < 80 * 86400000;
   const rows = q("select * from tyoka where tyoka_date=? and yobi20='new' order by seq_no", [d]);
   const cache = {};
   for (const r of rows) {
@@ -30,7 +48,7 @@ async function fillWeather(d) {
     const at = latlon(pl?.pos || '') || (port && [port.lat, port.lon]);
     if (!at) continue;
     const where = `latitude=${at[0]}&longitude=${at[1]}&timezone=Asia%2FTokyo`;
-    const w = cache[where] ||= await getJson(`${host}?${where}&start_date=${prev}&end_date=${date}&wind_speed_unit=ms&hourly=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,pressure_msl&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,wind_direction_10m_dominant`);
+    const w = cache[where] ||= await getWx(where, date, prev, recent);
     const sea = cache['s' + where] ||= await seaTemps(at, date, date).catch(() => () => null);
     const hour = +r.tyoka_tm.slice(0, 2), h = w.hourly, i = 24 + hour;
     if (h.temperature_2m[i] == null) throw Error('no data');
